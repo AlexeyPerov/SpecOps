@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-16 17:50 MSK — Project panel expand works in narrow windows
+
+- Clicking expand on a collapsed project panel did nothing until the window was widened. Two causes: (1) the narrow-window auto-collapse measured the main row, which an expanded panel could stretch past the window width, so the panel stayed open at a width where it would otherwise auto-collapse; once collapsed manually, the row shrank to the real width and the auto-collapse took over; (2) the expand button only cleared the saved collapsed flag, which never overrides the auto-collapse.
+- The main row now stays at the window width when its columns overflow, so the measured width no longer depends on whether the panel is open. Pressing expand while the auto-collapse holds the panel shut now opens it and keeps it open while the window stays narrow; once the window is wide enough on its own, the next narrowing auto-collapses the panel again.
+- Validation: reproduced the width jump in a browser fixture with the shell grid styles (1000px window: row measured 1140px with the panel open and 1000px collapsed; 1000px in both states after the fix). New handler regressions cover expand-while-narrow, collapse/expand again, and re-collapse after widening; the two expand cases fail on the previous code. All 347 frontend test files / 3465 tests pass; Svelte/type checks report zero errors and warnings. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-11-07 23:37 MSK — Workspace search recovery and clearer results
 
 - Put catalog preparation inside search error handling, bound catalog/file waits, release idle catalog waiters, clear stale results before a new run, and check cancellation after filesystem awaits. Report preparation, early scan progress, unreadable folders/files and failures instead of leaving an unexplained running state.

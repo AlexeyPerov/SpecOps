@@ -101,12 +101,24 @@ export interface ResponsiveLayoutInput {
   isSessionTabActive: boolean;
   workspaceLayout: WorkspaceLayoutState;
   consoleOpen: boolean;
+  /**
+   * The user explicitly expanded the project panel while the window was too
+   * narrow for it. Suppresses the width-based auto-collapse until the window
+   * is wide enough on its own again.
+   */
+  projectPanelAutoCollapseOverridden?: boolean;
 }
 
 export interface ResponsiveLayoutFlags {
   autoProjectPanelCollapsed: boolean;
   autoSessionsSidebarCollapsed: boolean;
   consoleOpen: boolean;
+  /**
+   * Next value of the explicit-expand override: kept while the window stays
+   * below the collapse width, dropped once it is wide enough so the next
+   * narrowing auto-collapses the panel again.
+   */
+  projectPanelAutoCollapseOverridden: boolean;
 }
 
 export function computeResponsiveLayoutFlags(
@@ -120,10 +132,14 @@ export function computeResponsiveLayoutFlags(
     ? RESPONSIVE_SESSIONS_COLLAPSE_WIDTH_SESSION
     : RESPONSIVE_SESSIONS_COLLAPSE_WIDTH;
 
-  const autoProjectPanelCollapsed =
+  const projectPanelTooNarrow =
     input.shellMainRowWidth > 0 &&
     input.shellMainRowWidth < panelCollapseWidth &&
     input.workspaceActive;
+  const projectPanelAutoCollapseOverridden =
+    projectPanelTooNarrow && Boolean(input.projectPanelAutoCollapseOverridden);
+  const autoProjectPanelCollapsed =
+    projectPanelTooNarrow && !projectPanelAutoCollapseOverridden;
 
   const autoSessionsSidebarCollapsed =
     input.shellMainRowWidth > 0 &&
@@ -144,5 +160,6 @@ export function computeResponsiveLayoutFlags(
     autoProjectPanelCollapsed,
     autoSessionsSidebarCollapsed,
     consoleOpen,
+    projectPanelAutoCollapseOverridden,
   };
 }

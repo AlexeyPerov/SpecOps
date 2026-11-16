@@ -30,7 +30,19 @@ export interface AppShellLayoutHandlersDeps {
 }
 
 export function createAppShellLayoutHandlers(deps: AppShellLayoutHandlersDeps) {
+  /**
+   * Set when the user presses expand while the narrow-window auto-collapse is
+   * holding the project panel shut. Without it the expand only clears the
+   * persisted collapsed flag (often already false), the auto-collapse keeps
+   * winning, and the button does nothing until the window is widened.
+   */
+  let projectPanelAutoCollapseOverridden = false;
+
   function toggleProjectPanelCollapsed(next: boolean): void {
+    if (!next && deps.getAutoProjectPanelCollapsed()) {
+      projectPanelAutoCollapseOverridden = true;
+      deps.setAutoProjectPanelCollapsed(false);
+    }
     appState.setProjectPanelCollapsed(next);
   }
 
@@ -82,7 +94,9 @@ export function createAppShellLayoutHandlers(deps: AppShellLayoutHandlersDeps) {
       isSessionTabActive: deps.getIsSessionTabActive(),
       workspaceLayout: deps.getWorkspaceLayout(),
       consoleOpen: deps.getConsoleOpen(),
+      projectPanelAutoCollapseOverridden,
     });
+    projectPanelAutoCollapseOverridden = flags.projectPanelAutoCollapseOverridden;
     if (deps.getAutoProjectPanelCollapsed() !== flags.autoProjectPanelCollapsed) {
       deps.setAutoProjectPanelCollapsed(flags.autoProjectPanelCollapsed);
     }

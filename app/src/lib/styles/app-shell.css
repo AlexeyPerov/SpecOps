@@ -35,6 +35,10 @@
 }
 
 .shell-main-row {
+  /* Keep the row at the window width even when its columns overflow; the
+     responsive auto-collapse measures this row and must not see a width
+     inflated by the expanded project panel itself. */
+  min-width: 0;
   min-height: 0;
   height: 100%;
   display: grid;

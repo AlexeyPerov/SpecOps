@@ -332,7 +332,57 @@ describe("computeResponsiveLayoutFlags", () => {
       autoProjectPanelCollapsed: false,
       autoSessionsSidebarCollapsed: false,
       consoleOpen: true,
+      projectPanelAutoCollapseOverridden: false,
     });
+  });
+
+  it("keeps the project panel open after an explicit expand in a narrow window", () => {
+    const flags = computeResponsiveLayoutFlags({
+      shellMainRowWidth: 1000,
+      workspaceActive: true,
+      isSessionTabActive: false,
+      workspaceLayout: baseLayout,
+      consoleOpen: true,
+      projectPanelAutoCollapseOverridden: true,
+    });
+    expect(flags.autoProjectPanelCollapsed).toBe(false);
+    expect(flags.projectPanelAutoCollapseOverridden).toBe(true);
+  });
+
+  it("drops the explicit-expand override once the window is wide enough", () => {
+    const wide = computeResponsiveLayoutFlags({
+      shellMainRowWidth: 1100,
+      workspaceActive: true,
+      isSessionTabActive: false,
+      workspaceLayout: baseLayout,
+      consoleOpen: true,
+      projectPanelAutoCollapseOverridden: true,
+    });
+    expect(wide.autoProjectPanelCollapsed).toBe(false);
+    expect(wide.projectPanelAutoCollapseOverridden).toBe(false);
+
+    const narrowAgain = computeResponsiveLayoutFlags({
+      shellMainRowWidth: 1000,
+      workspaceActive: true,
+      isSessionTabActive: false,
+      workspaceLayout: baseLayout,
+      consoleOpen: true,
+      projectPanelAutoCollapseOverridden: wide.projectPanelAutoCollapseOverridden,
+    });
+    expect(narrowAgain.autoProjectPanelCollapsed).toBe(true);
+  });
+
+  it("keeps console open under 900 when an explicit expand overrides auto-collapse", () => {
+    expect(
+      computeResponsiveLayoutFlags({
+        shellMainRowWidth: 850,
+        workspaceActive: true,
+        isSessionTabActive: false,
+        workspaceLayout: baseLayout,
+        consoleOpen: true,
+        projectPanelAutoCollapseOverridden: true,
+      }).consoleOpen,
+    ).toBe(true);
   });
 
   it("auto-collapses project panel below 1100 when workspace is active", () => {

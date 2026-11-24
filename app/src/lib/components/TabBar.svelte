@@ -6,7 +6,7 @@
   import { appState } from "../state/appState";
   import { chatSessionIndex } from "../state/chatStore";
   import { draftEntryTitleForScope } from "../services/chatSessions";
-  import { DEFAULT_UNTITLED_TITLE } from "../services/untitledTitle";
+  import { tabBaseLabel, viewTabLabel } from "../services/tabLabel";
   import {
     filterVisibleTabs,
     getDocumentByIdMap,
@@ -175,40 +175,19 @@
   let catalog = $state.raw(getProjectCatalog());
   $effect(() => untrack(() => subscribeProjectCatalog((next) => { catalog = next; })));
 
-  function documentViewTitle(tab: TabState & { kind: "view" }): string | null {
-    if (tab.view !== "workspace-tasks" && tab.view !== "workspace-notes") return null;
-    const label = tab.view === "workspace-tasks" ? "Tasks" : "Notes";
-    if (!tab.globalDocumentId) return label;
-    return catalog.documents?.[tab.globalDocumentId]?.name ?? label;
-  }
-
   function tabTitle(tab: TabState): string {
-    if (isSessionTab(tab)) {
-      return sessionTitleById.get(tab.sessionId) ?? draftTabTitle;
-    }
-    if (isViewTab(tab)) {
-      const documentTitle = documentViewTitle(tab);
-      if (documentTitle) return documentTitle;
-      if (tab.view === "settings") {
-        return "Settings";
-      }
-      if (tab.view === "workspace-settings") {
-        return "Workspace Settings";
-      }
-      if (tab.view === "workspace-manager") {
-        return "Workspace Manager";
-      }
-      if (tab.view === "version-control") {
-        return "Version Control";
-      }
-      return "Themes";
-    }
+    const label = tabBaseLabel(tab, {
+      documentById,
+      sessionTitleById,
+      draftSessionTitle: draftTabTitle,
+      catalogDocuments: catalog.documents,
+    });
     const tabDoc = tabDocument(tab);
     if (!tabDoc) {
-      return DEFAULT_UNTITLED_TITLE;
+      return label;
     }
     const missingSuffix = tabDoc.fileMissing ? " (missing)" : "";
-    return `${tabDoc.title}${tabDoc.isDirty ? "*" : ""}${missingSuffix}`;
+    return `${label}${tabDoc.isDirty ? "*" : ""}${missingSuffix}`;
   }
 
   function tabTooltip(tab: TabState): string {
@@ -216,21 +195,7 @@
       return "Session";
     }
     if (isViewTab(tab)) {
-      const documentTitle = documentViewTitle(tab);
-      if (documentTitle) return documentTitle;
-      if (tab.view === "settings") {
-        return "Settings";
-      }
-      if (tab.view === "workspace-settings") {
-        return "Workspace Settings";
-      }
-      if (tab.view === "workspace-manager") {
-        return "Workspace Manager";
-      }
-      if (tab.view === "version-control") {
-        return "Version Control";
-      }
-      return "Themes";
+      return viewTabLabel(tab, catalog.documents);
     }
     const tabDoc = tabDocument(tab);
     if (!tabDoc?.filePath) {

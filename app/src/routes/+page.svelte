@@ -51,6 +51,11 @@
     setPerfCollectionEnabled,
   } from "../lib/services/perfDiagnostics";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+  import { getProjectCatalog, subscribeProjectCatalog } from "../lib/services/workspaceCatalog";
+  import { draftEntryTitleForScope } from "../lib/services/chatSessions";
+  import { getDocumentByIdMap, getSessionTitleById } from "../lib/services/tabDocumentLookup";
+  import { tabBaseLabel } from "../lib/services/tabLabel";
+  import { composeWindowTitle, createWindowTitleSync } from "../lib/services/windowTitle";
   import { routePathToLastActiveWindow } from "../lib/services/windowManager";
   import { registerSettingsDialogOpener } from "../lib/services/settingsDialogUi";
   import type { AppDomainState } from "../lib/domain/contracts";
@@ -482,6 +487,28 @@
       return undefined;
     }
     return documents.find((documentState) => documentState.id === docId);
+  });
+
+  // Native window title follows the active tab so the OS window list (macOS
+  // Dock menu / Window menu, Mission Control) tells windows apart.
+  let windowTitleCatalog = $state.raw(getProjectCatalog());
+  $effect(() => untrack(() => subscribeProjectCatalog((next) => { windowTitleCatalog = next; })));
+  const syncWindowTitle = createWindowTitleSync((title) => getCurrentWebviewWindow().setTitle(title));
+  const windowTitle = $derived(
+    composeWindowTitle({
+      tabLabel: activeTab
+        ? tabBaseLabel(activeTab, {
+            documentById: getDocumentByIdMap(documents),
+            sessionTitleById: getSessionTitleById($chatSessionIndex),
+            draftSessionTitle: draftEntryTitleForScope(null),
+            catalogDocuments: windowTitleCatalog.documents,
+          })
+        : null,
+      workspaceRoot: activeWorkspaceRoot,
+    }),
+  );
+  $effect(() => {
+    syncWindowTitle(windowTitle);
   });
 
   /**

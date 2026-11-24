@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-24 21:30 MSK — Window titles follow the active tab
+
+- Each window's native title now reflects its active tab instead of always reading "SpecOps", so the macOS Dock menu, Window menu and Mission Control can tell windows apart. Format: "<active tab> — <workspace folder>", falling back to whichever part exists, then to "SpecOps". File tabs use the document name, session tabs the session title, view tabs their view name (or the Tasks/Notes document name). Dirty/missing markers are left out of the window title.
+- Moved tab label resolution into a shared helper used by both the tab strip and the window title; added the window permission needed to set titles.
+- Validation: new unit tests for title composition and the de-duplicating title sync; all 348 frontend test files / 3469 tests pass; Svelte/type checks report zero errors and warnings. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-11-16 17:50 MSK — Project panel expand works in narrow windows
 
 - Clicking expand on a collapsed project panel did nothing until the window was widened. Two causes: (1) the narrow-window auto-collapse measured the main row, which an expanded panel could stretch past the window width, so the panel stayed open at a width where it would otherwise auto-collapse; once collapsed manually, the row shrank to the real width and the auto-collapse took over; (2) the expand button only cleared the saved collapsed flag, which never overrides the auto-collapse.

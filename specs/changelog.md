@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-27 12:31 MSK — Release 0.4.6
+
+- Bumped application version from 0.4.5 to 0.4.6.
+
 ## 2026-11-24 21:30 MSK — Window titles follow the active tab
 
 - Each window's native title now reflects its active tab instead of always reading "SpecOps", so the macOS Dock menu, Window menu and Mission Control can tell windows apart. Format: "<active tab> — <workspace folder>", falling back to whichever part exists, then to "SpecOps". File tabs use the document name, session tabs the session title, view tabs their view name (or the Tasks/Notes document name). Dirty/missing markers are left out of the window title.

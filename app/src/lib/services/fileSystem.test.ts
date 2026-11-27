@@ -84,6 +84,12 @@ function writtenContentFor(target: string): string | undefined {
 }
 
 describe("openPath", () => {
+  it("opens PDF metadata without reading or decoding a text buffer", async () => {
+    const opened = await openPath("/tmp/report.PDF");
+    expect(opened.contentKind).toBe("pdf");
+    expect(opened.content).toBe("");
+    expect(readFileMock).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     readFileMock.mockReset();
     statMockFs.mockReset();

@@ -16,7 +16,7 @@ export interface DocumentIdentity {
 
 export type MarkdownViewMode = "edit" | "split" | "preview";
 
-export type DocumentContentKind = "text" | "image" | "binary" | "large_pending";
+export type DocumentContentKind = "text" | "image" | "pdf" | "binary" | "large_pending";
 
 export interface DocumentState extends DocumentIdentity {
   title: string;

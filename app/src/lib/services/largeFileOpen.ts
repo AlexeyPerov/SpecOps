@@ -1,4 +1,4 @@
-import { isImageFilePath } from "./fileContentKind";
+import { isImageFilePath, isPdfFilePath } from "./fileContentKind";
 
 export const DEFAULT_MAX_OPEN_WITHOUT_CONFIRM_BYTES = 1024 * 1024;
 
@@ -32,6 +32,9 @@ export function shouldGateFileOpenBySize(
   sizeBytes: number,
   maxOpenWithoutConfirmBytes: number,
 ): boolean {
+  if (isPdfFilePath(filePath)) {
+    return sizeBytes > DROP_OPEN_HARD_MAX_BYTES;
+  }
   if (isImagePathForOpenGate(filePath)) {
     return false;
   }

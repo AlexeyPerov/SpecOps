@@ -252,6 +252,17 @@ describe("checkDocumentExternalChanges", () => {
     ).toBe(false);
   });
 
+  it("refreshes PDF fingerprints without a text reload or confirmation", async () => {
+    appState.openFileInTab("/tmp/report.pdf", "", "pdf");
+    const id = appState.findDocumentIdByPath("/tmp/report.pdf")!;
+    appState.setDocumentDiskState(id, { diskFingerprint: fp1, fileMissing: false });
+    statMock.mockResolvedValue(fp2);
+    await expect(checkDocumentExternalChanges(id, "watcher")).resolves.toBe("reloaded");
+    expect(appState.getActiveDocuments().find(doc => doc.id === id)?.diskFingerprint).toEqual(fp2);
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
   it("moves an image tab's fingerprint forward when the file changes on disk", async () => {
     appState.openFileInTab("/tmp/art.png", "", "image");
     const documentId = appState.findDocumentIdByPath("/tmp/art.png")!;

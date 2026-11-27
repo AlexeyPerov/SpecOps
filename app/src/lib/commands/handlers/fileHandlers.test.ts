@@ -238,6 +238,16 @@ async function flushCommandQueue(): Promise<void> {
 }
 
 describe("file.save command", () => {
+  it("cannot save a PDF through Save, Save As, or Save All", async () => {
+    const { context } = createCommandContext();
+    appState.openFileInTab("/tmp/report.pdf", "", "pdf");
+    for (const command of ["file.save", "file.saveAs", "file.saveAll"] as const) {
+      dispatchCommand(command, context);
+      await flushCommandQueue();
+    }
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(saveFileAs).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     appState.resetAppState();
     vi.mocked(saveFile).mockReset();

@@ -64,7 +64,8 @@
     "diff": "^9.0.0",
     "dompurify": "^3.4.11",
     "highlight.js": "^11.11.1",
-    "marked": "^18.0.3"
+    "marked": "^18.0.3",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.6",

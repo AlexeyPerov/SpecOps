@@ -1,6 +1,6 @@
 import type { DocumentContentKind } from "../domain/contracts";
 
-export type FileContentKind = "text" | "image" | "binary";
+export type FileContentKind = "text" | "image" | "pdf" | "binary";
 
 const IMAGE_EXTENSIONS = [
   ".png",
@@ -17,6 +17,10 @@ const IMAGE_EXTENSIONS = [
 ] as const;
 
 const BINARY_SAMPLE_BYTES = 8192;
+
+export function isPdfFilePath(filePath: string): boolean {
+  return filePath.toLowerCase().endsWith(".pdf");
+}
 
 export function isImageFilePath(filePath: string): boolean {
   const lower = filePath.toLowerCase();
@@ -79,6 +83,9 @@ export function sniffImageFilePath(bytes: Uint8Array): boolean {
 }
 
 export function inferFileContentKind(filePath: string, bytes: Uint8Array): FileContentKind {
+  if (isPdfFilePath(filePath) || new TextDecoder().decode(bytes.subarray(0, 5)) === "%PDF-") {
+    return "pdf";
+  }
   if (isImageFilePath(filePath) || sniffImageFilePath(bytes)) {
     return "image";
   }
@@ -95,6 +102,7 @@ export function isEditableContentKind(contentKind: DocumentContentKind | undefin
 export function isPreviewContentKind(contentKind: DocumentContentKind | undefined): boolean {
   return (
     contentKind === "image" ||
+    contentKind === "pdf" ||
     contentKind === "binary" ||
     contentKind === "large_pending"
   );

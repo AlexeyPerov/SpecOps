@@ -97,6 +97,7 @@ export function isTextEditorDocumentState(
   }
   return (
     documentState.contentKind !== "image" &&
+    documentState.contentKind !== "pdf" &&
     documentState.contentKind !== "binary" &&
     documentState.contentKind !== "large_pending"
   );

@@ -106,6 +106,7 @@ export function normalizeDocument(documentState: DocumentState): DocumentState {
       : "edit";
   const contentKind =
     documentState.contentKind === "image" ||
+    documentState.contentKind === "pdf" ||
     documentState.contentKind === "binary" ||
     documentState.contentKind === "large_pending"
       ? documentState.contentKind

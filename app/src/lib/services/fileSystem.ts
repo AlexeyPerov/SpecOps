@@ -2,7 +2,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { exists, readDir, readFile, readTextFile, rename, stat } from "@tauri-apps/plugin-fs";
 import { atomicWriteTextFile } from "./atomicWrite";
 import type { FileContentKind } from "./fileContentKind";
-import { inferFileContentKind } from "./fileContentKind";
+import { inferFileContentKind, isPdfFilePath } from "./fileContentKind";
 import { join } from "@tauri-apps/api/path";
 import type { DiskFingerprint } from "../domain/contracts";
 import type { WorkspaceAccessStatus } from "../ai/capabilities";
@@ -331,7 +331,7 @@ export async function openPath(path: string, options?: OpenPathOptions): Promise
   const initialStat = await stat(path);
   const sizeBytes = initialStat.size;
   const statOnlyFingerprint = fingerprintFromStat(initialStat);
-  if (shouldGateFileOpenBySize(path, sizeBytes, maxOpenWithoutConfirmBytes)) {
+  if (isPdfFilePath(path) || shouldGateFileOpenBySize(path, sizeBytes, maxOpenWithoutConfirmBytes)) {
     const contentKind = inferFileContentKind(path, new Uint8Array());
     return {
       path,
@@ -346,7 +346,7 @@ export async function openPath(path: string, options?: OpenPathOptions): Promise
   // not to a write that landed between the read and a later metadata-only stat.
   const { fingerprint, bytes } = await statDiskFingerprintWithContent(path, readFile);
   const contentKind = inferFileContentKind(path, bytes);
-  if (contentKind === "image") {
+  if (contentKind === "image" || contentKind === "pdf") {
     return {
       path,
       content: "",

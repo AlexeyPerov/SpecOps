@@ -99,7 +99,7 @@ async function reloadDocumentFromDisk(
   const { fingerprint, bytes } = await statDiskFingerprintWithContent(filePath, readFile);
 
   const contentKind = inferFileContentKind(filePath, bytes);
-  if (contentKind === "image") {
+  if (contentKind === "image" || contentKind === "pdf") {
     // No buffer to replace; the new fingerprint is what makes the preview
     // pane drop its cached image and load the file again.
     appState.setDocumentDiskStateForContext(contextId, documentId, {
@@ -301,11 +301,11 @@ export async function checkDocumentExternalChangesWithRuntime(
 }
 
 /**
- * Image tabs have no buffer to reload or protect, so a disk change only moves
- * the stored fingerprint forward. The preview pane keys its image URL on that
+ * Image and PDF tabs have no buffer to reload or protect, so a disk change moves
+ * the stored fingerprint forward. The preview pane keys its content on that
  * fingerprint, which is what gets the webview to fetch the new bytes.
  */
-async function refreshImageDocumentDiskState(
+async function refreshPreviewDocumentDiskState(
   documentId: string,
   filePath: string,
 ): Promise<ExternalCheckResult> {
@@ -371,7 +371,7 @@ async function checkDocumentExternalChangesInner(
     return "skipped";
   }
 
-  if (documentState.contentKind !== "text" && documentState.contentKind !== "image") {
+  if (documentState.contentKind !== "text" && documentState.contentKind !== "image" && documentState.contentKind !== "pdf") {
     return "skipped";
   }
 
@@ -379,8 +379,8 @@ async function checkDocumentExternalChangesInner(
     return "skipped";
   }
 
-  if (documentState.contentKind === "image") {
-    return refreshImageDocumentDiskState(documentId, filePath);
+  if (documentState.contentKind === "image" || documentState.contentKind === "pdf") {
+    return refreshPreviewDocumentDiskState(documentId, filePath);
   }
 
   if (runtime.dialogOpenForDocument.has(documentId)) {

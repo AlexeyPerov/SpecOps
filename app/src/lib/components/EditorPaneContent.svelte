@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import MarkdownEditorPane from "./MarkdownEditorPane.svelte";
   import DiffPreviewPane from "./DiffPreviewPane.svelte";
+  import PdfPreviewPane from "./PdfPreviewPane.svelte";
   import ImagePreviewPane from "./ImagePreviewPane.svelte";
   import BinaryFilePane from "./BinaryFilePane.svelte";
   import LargeFileConfirmPane from "./LargeFileConfirmPane.svelte";
@@ -476,7 +477,7 @@
     }
   }
 
-  const showDiffPreview = $derived(isActivePane && previewMode === "diff");
+  const showDiffPreview = $derived(isActivePane && previewMode === "diff" && documentView.isTextEditorDocument);
 
   $effect(() => {
     if (isActivePane) {
@@ -541,6 +542,13 @@
       title={paneDocument?.title ?? "Image"}
       sizeBytes={documentView.previewFileSizeBytes}
       version={imagePreviewVersion}
+    />
+  {:else if paneDocument?.contentKind === "pdf"}
+    <PdfPreviewPane
+      filePath={paneDocument.filePath}
+      version={imagePreviewVersion}
+      visible={isContextActive}
+      active={isActivePane}
     />
   {:else if documentView.isBinaryDocument}
     <BinaryFilePane

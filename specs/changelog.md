@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-27 18:47 MSK — Read-only PDF preview in file tabs
+
+- Open PDF documents in a dedicated viewer with page navigation, fit-to-width and 25–400% manual zoom, text selection/copy, and document-wide search with highlighted matches and forward/backward navigation. Cmd/Ctrl+F focuses PDF search.
+- Classify PDF extensions and signatures before text decoding, keep PDF tabs non-editable across session persistence, and refresh the viewer when the on-disk fingerprint changes. Skip the ordinary text-buffer size threshold while preserving confirmation for exceptionally large PDFs. Save, Save As and Save All cannot overwrite PDF bytes.
+- Load the rendering engine on demand with bundled workers, fonts, character maps and image decoders; use its browser-compatible distribution for desktop webviews. Disable scripting, interactive form editing, annotation editing and external-link navigation. Release workers, rendering tasks and listeners on close, reload or workspace deactivation.
+- Validation: full frontend suite passes (349 files, 3480 tests); final focused PDF/open/save/reload/persistence regressions pass (142 tests). Svelte/type checks report zero errors or warnings and the production frontend build passes. Browser checks with local file reads mocked verify real PDF rendering, multi-page search/highlights and match navigation, zoom, page input, native clipboard copying, and cleanup. The installed desktop app was not rebuilt or launched. Password-protected documents show an unsupported-file message; scanned pages require an existing text layer for search/copy.
+
 ## 2026-11-27 12:31 MSK — Release 0.4.6
 
 - Bumped application version from 0.4.5 to 0.4.6.

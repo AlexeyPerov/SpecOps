@@ -75,6 +75,10 @@ describe("deriveAppShellDocumentView — text/markdown document", () => {
 });
 
 describe("deriveAppShellDocumentView — non-text kinds", () => {
+  it("never mounts a text editor for a PDF", () => {
+    expect(isTextEditorDocumentState(textDocument({contentKind: "pdf"}))).toBe(false);
+    expect(deriveAppShellDocumentView(textDocument({contentKind: "pdf"})).isTextEditorDocument).toBe(false);
+  });
   it("flags an image document and suppresses the editor/markdown flags", () => {
     const view = deriveAppShellDocumentView(
       textDocument({ contentKind: "image", filePath: "/tmp/icon.png", title: "icon.png" }),

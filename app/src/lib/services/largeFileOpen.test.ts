@@ -36,6 +36,11 @@ describe("exceedsOpenWithoutConfirmLimit", () => {
 });
 
 describe("shouldGateFileOpenBySize", () => {
+  it("opens PDF previews above the text-buffer limit", () => {
+    expect(shouldGateFileOpenBySize("/tmp/report.pdf", 10 * 1024 * 1024, 1024)).toBe(false);
+    expect(shouldGateFileOpenBySize("/tmp/report.pdf", DROP_OPEN_HARD_MAX_BYTES + 1, 1024)).toBe(true);
+    expect(shouldGateDroppedFileBySize("/tmp/report.pdf", DROP_OPEN_HARD_MAX_BYTES + 1)).toBe(true);
+  });
   it("skips image paths", () => {
     expect(shouldGateFileOpenBySize("/tmp/photo.png", 5 * 1024 * 1024, 1024 * 1024)).toBe(false);
   });

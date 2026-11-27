@@ -36,6 +36,10 @@ describe("sniffImageFilePath", () => {
 });
 
 describe("inferFileContentKind", () => {
+  it("keeps PDFs read-only even when their bytes are valid ASCII text", () => {
+    expect(inferFileContentKind("/tmp/report.PDF", new Uint8Array())).toBe("pdf");
+    expect(inferFileContentKind("/tmp/report", new TextEncoder().encode("%PDF-1.4\n"))).toBe("pdf");
+  });
   it("classifies by extension before sniffing bytes", () => {
     expect(inferFileContentKind("/tmp/a.png", new Uint8Array([0]))).toBe("image");
   });

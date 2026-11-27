@@ -73,6 +73,7 @@ export function normalizeRestoredDocument(documentState: DocumentState): Documen
         : "edit",
     contentKind:
       documentState.contentKind === "image" ||
+      documentState.contentKind === "pdf" ||
       documentState.contentKind === "binary" ||
       documentState.contentKind === "large_pending"
         ? documentState.contentKind

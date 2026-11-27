@@ -7,7 +7,7 @@ import { openPath } from "./fileSystem";
 import { documentWithOpenedFilePayload } from "../state/appState/documentHelpers";
 
 export function shouldStripDocumentContentForSession(doc: DocumentState): boolean {
-  if (doc.contentKind === "image" || doc.contentKind === "binary" || doc.contentKind === "large_pending") {
+  if (doc.contentKind === "image" || doc.contentKind === "pdf" || doc.contentKind === "binary" || doc.contentKind === "large_pending") {
     return true;
   }
   if (doc.filePath && isImageFilePath(doc.filePath) && doc.content.length > 0) {
@@ -32,6 +32,7 @@ export function documentForSessionPersistence(doc: DocumentState): DocumentState
   if (shouldStripDocumentContentForSession(doc)) {
     const contentKind =
       doc.contentKind === "image" ||
+      doc.contentKind === "pdf" ||
       doc.contentKind === "binary" ||
       doc.contentKind === "large_pending"
         ? doc.contentKind
@@ -108,7 +109,7 @@ export function needsDocumentRefreshFromDisk(doc: DocumentState): boolean {
   if (doc.contentKind === "large_pending") {
     return false;
   }
-  if (doc.contentKind === "image" || doc.contentKind === "binary") {
+  if (doc.contentKind === "image" || doc.contentKind === "pdf" || doc.contentKind === "binary") {
     return true;
   }
   if (isImageFilePath(doc.filePath)) {
@@ -163,6 +164,7 @@ function inferredContentKindWhenDiskUnavailable(
 ): DocumentState["contentKind"] {
   if (
     doc.contentKind === "image" ||
+    doc.contentKind === "pdf" ||
     doc.contentKind === "binary" ||
     doc.contentKind === "large_pending"
   ) {

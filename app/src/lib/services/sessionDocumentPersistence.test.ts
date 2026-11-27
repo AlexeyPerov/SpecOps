@@ -48,6 +48,11 @@ function baseDocument(overrides: Partial<DocumentState> = {}): DocumentState {
 }
 
 describe("documentForSessionPersistence", () => {
+  it("retains PDF classification while stripping all editable content", () => {
+    const pdf = baseDocument({ filePath: "/tmp/report.pdf", contentKind: "pdf" });
+    expect(documentForSessionPersistence(pdf)).toMatchObject({ contentKind: "pdf", content: "", savedContent: "", isDirty: false });
+    expect(needsDocumentRefreshFromDisk(pdf)).toBe(true);
+  });
   it("strips buffers for image and binary documents", () => {
     const image = documentForSessionPersistence(
       baseDocument({ contentKind: "image", content: "", isDirty: false }),

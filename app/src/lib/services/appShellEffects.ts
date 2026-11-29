@@ -425,6 +425,7 @@ let pendingActiveFileExpandRequest:
     }
   | null = null;
 let lastAppliedActiveFileExpandKey: string | null = null;
+let lastActiveFileExpandWorkspaceRoot: string | null = null;
 
 export function resetAppShellEffectsForTests(): void {
   disposeProjectTreeWatcherSync();
@@ -434,6 +435,7 @@ export function resetAppShellEffectsForTests(): void {
   }
   pendingActiveFileExpandRequest = null;
   lastAppliedActiveFileExpandKey = null;
+  lastActiveFileExpandWorkspaceRoot = null;
   lastProjectTreeRootKey = null;
   lastProjectTreeWatcherKey = null;
   lastExternalFileWatcherSyncKey = null;
@@ -449,6 +451,20 @@ export function resetAppShellEffectsForTests(): void {
 
 export function syncActiveFileTreeExpandEffect(input: SyncActiveFileTreeExpandEffectInput): void {
   const { activeDocumentPath, activeWorkspaceRoot, projectTreeController } = input;
+  if (activeWorkspaceRoot !== lastActiveFileExpandWorkspaceRoot) {
+    lastActiveFileExpandWorkspaceRoot = activeWorkspaceRoot;
+    if (activeFileTreeExpandTimer) {
+      clearTimeout(activeFileTreeExpandTimer);
+      activeFileTreeExpandTimer = null;
+    }
+    pendingActiveFileExpandRequest = null;
+    // Entering/restoring a workspace must preserve its saved folder state.
+    // Only subsequent file selections within that workspace trigger reveal.
+    lastAppliedActiveFileExpandKey = activeWorkspaceRoot && activeDocumentPath
+      ? `${activeWorkspaceRoot}::${activeDocumentPath}`
+      : null;
+    return;
+  }
   if (!activeDocumentPath || !activeWorkspaceRoot) {
     if (activeFileTreeExpandTimer) {
       clearTimeout(activeFileTreeExpandTimer);

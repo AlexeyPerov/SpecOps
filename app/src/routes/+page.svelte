@@ -174,9 +174,10 @@
       loadDirectoryChildrenFn: cachedWorkspaceTraversal.loadDirectoryChildren,
       // Persist the expanded-folder set of the loaded (active) workspace into
       // its per-workspace layout so the tree reopens to the same state across
-      // sessions. Expansion only changes on the active/loaded root.
-      onExpandedPathsChange: (_workspaceRoot, paths) => {
-        appState.updateActiveWorkspaceLayout({ expandedProjectTreePaths: paths });
+      // sessions. Async tree updates belong to the loaded root, even if the
+      // active context has already changed.
+      onExpandedPathsChange: (workspaceRoot, paths) => {
+        appState.updateWorkspaceLayout(workspaceRoot, { expandedProjectTreePaths: paths });
       },
       // The tree reads through the shared directory cache, so a revalidation
       // pass has to drop the listings it is about to re-read or it would just

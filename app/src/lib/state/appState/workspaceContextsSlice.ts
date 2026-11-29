@@ -500,6 +500,26 @@ export function createWorkspaceContextsSlice(deps: {
       }
       return normalizeWorkspaceLayout(getActiveSession(state).layout);
     },
+    getWorkspaceLayout(rootPath: string): WorkspaceLayoutState {
+      const workspace = findWorkspaceByPath(getSnapshot().contexts.workspaces, rootPath);
+      return normalizeWorkspaceLayout(workspace?.snapshot.session.layout);
+    },
+    updateWorkspaceLayout(rootPath: string, partial: Partial<WorkspaceLayoutState>): void {
+      update((state) => {
+        const workspace = findWorkspaceByPath(state.contexts.workspaces, rootPath);
+        if (!workspace) return state;
+        return patchContextById(state, workspace.id, (ctx) => ({
+          ...ctx,
+          session: {
+            ...ctx.session,
+            layout: normalizeWorkspaceLayout({
+              ...normalizeWorkspaceLayout(ctx.session.layout),
+              ...partial,
+            }),
+          },
+        }));
+      });
+    },
     updateActiveWorkspaceLayout(partial: Partial<WorkspaceLayoutState>): void {
       update((state) =>
         patchActiveContext(state, (ctx) => {

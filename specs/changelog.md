@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29 11:39 MSK — Preserve project tree folder state on workspace entry
+
+- Restore the saved expanded/collapsed folder state when entering a workspace or reopening the app without automatically revealing the already active file. Selecting a different file within the workspace still reveals its parent folders.
+- Cancel pending file reveals on workspace switches, reject reveals for a different loaded root, and bind layout reads/writes to the originating workspace. Discard superseded asynchronous restore requests, including rapid switches back to the same workspace.
+- Added regressions for workspace entry, A → B → A switching, pending reveal cancellation, stale restores, and layout isolation. Path casing and stored data formats are unchanged.
+- Validation: all 350 frontend test files / 3486 tests pass; Svelte/TypeScript checks report zero errors or warnings; production frontend build passes. The installed desktop app was not rebuilt or tested on screen.
+
 ## 2026-11-27 18:47 MSK — Read-only PDF preview in file tabs
 
 - Open PDF documents in a dedicated viewer with page navigation, fit-to-width and 25–400% manual zoom, text selection/copy, and document-wide search with highlighted matches and forward/backward navigation. Cmd/Ctrl+F focuses PDF search.

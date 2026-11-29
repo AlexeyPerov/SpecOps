@@ -57,7 +57,10 @@ export function createAppShellProjectTreeHandlers(deps: AppShellProjectTreeHandl
     suppressActiveFileTreeExpand,
   } = deps;
 
+  let rootLoadRequest = 0;
+
   async function loadProjectTreeRoot(): Promise<void> {
+    const request = ++rootLoadRequest;
     const startedAt = nowMs();
     const workspaceRoot = getActiveWorkspaceRoot();
     await deps.projectTreeController.loadProjectTreeRoot({
@@ -69,8 +72,8 @@ export function createAppShellProjectTreeHandlers(deps: AppShellProjectTreeHandl
     });
     // Re-apply persisted expanded folders after a cold load. A no-op when the
     // in-memory cache already holds this workspace's expansion (re-entry).
-    if (workspaceRoot) {
-      const persisted = appState.getActiveWorkspaceLayout().expandedProjectTreePaths ?? [];
+    if (workspaceRoot && request === rootLoadRequest) {
+      const persisted = appState.getWorkspaceLayout(workspaceRoot).expandedProjectTreePaths;
       await deps.projectTreeController.restoreExpandedPaths(workspaceRoot, persisted);
     }
     void logPerfTiming("project tree root load complete", {

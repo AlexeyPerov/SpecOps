@@ -216,6 +216,19 @@ describe("appState session restore", () => {
     expect(appState.getActiveWorkspaceLayout().sessionsSidebarCollapsed).toBe(false);
   });
 
+  it("reads and writes tree layout by workspace root after the active context changes", () => {
+    appState.addWorkspace("/tmp/ws-one");
+    appState.updateActiveWorkspaceLayout({ expandedProjectTreePaths: ["/tmp/ws-one/folder"] });
+    appState.addWorkspace("/tmp/ws-two");
+    appState.updateActiveWorkspaceLayout({ expandedProjectTreePaths: ["/tmp/ws-two/other"] });
+    appState.updateWorkspaceLayout("/tmp/ws-one", { expandedProjectTreePaths: [] });
+    expect(appState.getWorkspaceLayout("/tmp/ws-one").expandedProjectTreePaths).toEqual([]);
+    expect(appState.getActiveWorkspaceLayout().expandedProjectTreePaths).toEqual(["/tmp/ws-two/other"]);
+    appState.updateWorkspaceLayout("/tmp/missing", { expandedProjectTreePaths: ["/tmp/missing/folder"] });
+    expect(appState.getSnapshot().contexts.workspaces).toHaveLength(2);
+    expect(appState.getActiveWorkspaceLayout().expandedProjectTreePaths).toEqual(["/tmp/ws-two/other"]);
+  });
+
   it("keeps the activity-rail width across context switches (independent of mode/workspace)", () => {
     appState.setActivityRailWidth(220);
     expect(appState.getSnapshot().activityRailWidthPx).toBe(220);

@@ -62,6 +62,18 @@ describe("directoriesToRefreshForChange", () => {
 });
 
 describe("createProjectTreeController", () => {
+  it("ignores a reveal for a workspace that is no longer loaded", async () => {
+    const onExpandedPathsChange = vi.fn();
+    const controller = createProjectTreeController(() => {}, {
+      loadDirectoryChildrenFn: vi.fn(async (root: string) => [makeNode("folder", `${root}/folder`, "directory")]),
+      onExpandedPathsChange,
+    });
+    await controller.loadProjectTreeRoot({ workspaceRoot: "/b", isSessionTabActive: false });
+    await controller.ensureExpandedForActiveFile("/a", "/a/folder/file.md");
+    expect(controller.getState().expandedPaths.size).toBe(0);
+    expect(onExpandedPathsChange).not.toHaveBeenCalled();
+  });
+
   it("defaults showHidden to true so dotfiles are visible on first paint", () => {
     const controller = createProjectTreeController(() => {}, {
       loadDirectoryChildrenFn: vi.fn(async () => []),

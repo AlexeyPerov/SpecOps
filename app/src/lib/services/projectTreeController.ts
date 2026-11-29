@@ -844,6 +844,9 @@ export function createProjectTreeController(
     if (!workspaceRoot || !activePath) {
       return;
     }
+    if (lastLoadedWorkspaceRoot !== normalizePathForComparison(workspaceRoot)) {
+      return;
+    }
     const ancestorPaths = expandedAncestorPathsForFile(workspaceRoot, activePath);
     if (ancestorPaths.length === 0) {
       return;

@@ -57,6 +57,7 @@ describe("syncActiveFileTreeExpandEffect", () => {
       } as unknown as SyncActiveFileTreeExpandEffectInput["projectTreeController"],
     };
 
+    syncActiveFileTreeExpandEffect({ ...input, activeDocumentPath: null });
     syncActiveFileTreeExpandEffect(input);
     vi.advanceTimersByTime(75);
     expect(ensureExpandedForActiveFile).toHaveBeenCalledTimes(1);
@@ -79,12 +80,49 @@ describe("syncActiveFileTreeExpandEffect", () => {
       } as unknown as SyncActiveFileTreeExpandEffectInput["projectTreeController"],
     };
 
+    syncActiveFileTreeExpandEffect({ ...input, activeDocumentPath: null });
     markActiveFileTreeExpandApplied("/repo", "/repo/moved/file.ts");
 
     syncActiveFileTreeExpandEffect(input);
     vi.advanceTimersByTime(75);
     expect(ensureExpandedForActiveFile).not.toHaveBeenCalled();
   });
+
+  it("preserves folder state on startup and on A → B → A, then reveals a newly selected file", () => {
+    const ensureExpandedForActiveFile = vi.fn(async () => {});
+    const controller = { ensureExpandedForActiveFile } as unknown as SyncActiveFileTreeExpandEffectInput["projectTreeController"];
+    const select = (root: string | null, path: string | null) => {
+      syncActiveFileTreeExpandEffect({
+        activeWorkspaceRoot: root, activeDocumentPath: path, projectTreeController: controller,
+      });
+      vi.advanceTimersByTime(75);
+    };
+    select("/a", "/a/folder/current.md");
+    // A user collapse does not change the active document path.
+    select("/a", "/a/folder/current.md");
+    select("/b", "/b/current.md");
+    select("/a", "/a/folder/current.md");
+    expect(ensureExpandedForActiveFile).not.toHaveBeenCalled();
+    select("/a", "/a/other/new.md");
+    expect(ensureExpandedForActiveFile).toHaveBeenCalledExactlyOnceWith("/a", "/a/other/new.md");
+    select(null, null);
+    select("/a", "/a/other/new.md");
+    expect(ensureExpandedForActiveFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a pending reveal when switching workspaces", () => {
+    const ensureExpandedForActiveFile = vi.fn(async () => {});
+    const controller = { ensureExpandedForActiveFile } as unknown as SyncActiveFileTreeExpandEffectInput["projectTreeController"];
+    const select = (root: string, path: string) => syncActiveFileTreeExpandEffect({
+      activeWorkspaceRoot: root, activeDocumentPath: path, projectTreeController: controller,
+    });
+    select("/a", "/a/old.md");
+    select("/a", "/a/new.md");
+    select("/b", "/b/current.md");
+    vi.advanceTimersByTime(75);
+    expect(ensureExpandedForActiveFile).not.toHaveBeenCalled();
+  });
+
 });
 
 describe("syncProjectTreeWatcherEffect", () => {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 22:21 MSK — Copy/Cut without a selection no longer overwrite the clipboard
+
+- In text/code editors, Cmd/Ctrl+C and Cmd/Ctrl+X (and native menu Copy/Cut) with an empty selection used to copy or cut the whole current line, silently replacing previously copied content after an accidental keypress. They now do nothing when every cursor has an empty selection; copying or cutting selected text is unchanged, including multi-cursor selections.
+- Validation: new editor clipboard regressions (empty copy/cut, multiple cursors, non-empty copy/cut) fail without the change and pass with it; all 351 frontend test files / 3491 tests pass; Svelte/TypeScript checks report zero errors or warnings. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-11-29 11:39 MSK — Preserve project tree folder state on workspace entry
 
 - Restore the saved expanded/collapsed folder state when entering a workspace or reopening the app without automatically revealing the already active file. Selecting a different file within the workspace still reveals its parent folders.

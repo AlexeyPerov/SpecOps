@@ -43,6 +43,7 @@ import { completionExtension } from "./editorCompletion";
 import { snippetExtension } from "./editorSnippets";
 import { bookmarkLandmarksExtension, bookmarkStaticExtension } from "./editorBookmarks";
 import { createPlaintextSymbolDecorations } from "./plaintextDecorations";
+import { emptySelectionClipboardExtension } from "./editorClipboard";
 
 /** Named groups assembled into the editor state. */
 export type EditorExtensionGroupName =
@@ -307,6 +308,8 @@ export function buildNamedExtensionGroups(
         history(),
         EditorState.allowMultipleSelections.of(true),
         drawSelection(),
+        // Copy/Cut with an empty selection do nothing (no line-wise copy).
+        emptySelectionClipboardExtension(),
         search(),
         // Selection keymap (occurrence commands) — wins over defaultKeymap overlaps.
         keymap.of([...searchKeymap]),

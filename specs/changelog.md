@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30 22:44 MSK — Release 0.4.7
+
+- Bumped application version from 0.4.6 to 0.4.7.
+
 ## 2026-11-30 22:21 MSK — Copy/Cut without a selection no longer overwrite the clipboard
 
 - In text/code editors, Cmd/Ctrl+C and Cmd/Ctrl+X (and native menu Copy/Cut) with an empty selection used to copy or cut the whole current line, silently replacing previously copied content after an accidental keypress. They now do nothing when every cursor has an empty selection; copying or cutting selected text is unchanged, including multi-cursor selections.

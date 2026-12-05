@@ -91,10 +91,21 @@ describe("workspace summary consumer service",()=>{
     if (mode === "dispose") expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_detach");
     else expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_sync",{demands:[],active:mode!=="blur"});
   });
-  it("marks TTL expiry stale without starting another read",async()=>{
-    vi.useFakeTimers();setWorkspaceGitSummaryWindowActive(true);subscribeWorkspaceGitSummary("/repo",vi.fn());await flush();
-    send([{path:"/repo",snapshot:{...fresh,checkedAt:Date.now()}}]);const calls=vi.mocked(invoke).mock.calls.length;
-    await vi.advanceTimersByTimeAsync(60_001);
-    expect(getWorkspaceGitSummarySnapshot("/repo").status).toBe("stale");expect(invoke).toHaveBeenCalledTimes(calls);
+  it("resyncs visible summaries without a watcher event and stops on blur", async () => {
+    vi.useFakeTimers();
+    setWorkspaceGitSummaryWindowActive(true);
+    subscribeWorkspaceGitSummary("/repo", vi.fn());
+    await flush();
+    send([{ path: "/repo", snapshot: { ...fresh, summary: { ...summary, hasConflicts: true }, checkedAt: Date.now() } }]);
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockResolvedValueOnce(payload([{ path: "/repo", snapshot: fresh }]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(invoke).toHaveBeenCalledWith("workspace_git_summary_sync", { demands: [{ rootPath: "/repo", priority: 1 }], active: true });
+    expect(getWorkspaceGitSummarySnapshot("/repo").summary?.hasConflicts).toBe(false);
+    setWorkspaceGitSummaryWindowActive(false);
+    await flush();
+    vi.mocked(invoke).mockClear();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

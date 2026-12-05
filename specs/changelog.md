@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 18:17 MSK — Refresh visible workspace Git status after missed events
+
+- Focused windows resubmit demand every minute so the Git coordinator can recheck expired workspace summaries after external changes, including conflict resolution. The timer stops when the window loses focus or background Git has no enabled consumers.
+
 ## 2026-11-30 22:44 MSK — Release 0.4.7
 
 - Bumped application version from 0.4.6 to 0.4.7.

@@ -37,6 +37,7 @@ let windowActive = false;
 let startPromise: Promise<void> | null = null;
 let syncTail = Promise.resolve();
 let syncScheduled = false;
+let recheckTimer: ReturnType<typeof setTimeout> | null = null;
 let unlisten: UnlistenFn | null = null;
 let unsubscribeState: (() => void) | null = null;
 let unsubscribeMutations: (() => void) | null = null;
@@ -133,6 +134,18 @@ function demands(): { rootPath: string; priority: number }[] {
 }
 function scheduleSync(): void {
   if (!windowActive || !isBackgroundGitAllowedInApp()) cancelRefreshWaiters();
+  const needsRecheck = windowActive && isBackgroundGitAllowedInApp()
+    && [...consumers].some(consumer => consumer.demand.enabled !== false);
+  if (needsRecheck) {
+    // Let the coordinator recheck expired entries even when filesystem events are missed.
+    recheckTimer ??= setTimeout(() => {
+      recheckTimer = null;
+      scheduleSync();
+    }, 60_000);
+  } else if (recheckTimer !== null) {
+    clearTimeout(recheckTimer);
+    recheckTimer = null;
+  }
   if (syncScheduled) return;
   syncScheduled = true;
   const scheduledLifetime = lifetime;
@@ -232,5 +245,7 @@ export function disposeWorkspaceGitSummaryService(): void {
   if (invalidateTimer) clearTimeout(invalidateTimer);
   invalidateTimer = null; pendingInvalidations.clear();
   staleTimers.clear(); consumers.clear(); snapshots.clear(); seenLeases.clear(); publication = -1; startPromise = null;
+  if (recheckTimer !== null) clearTimeout(recheckTimer);
+  recheckTimer = null;
   if (hadStarted) void invoke("workspace_git_summary_detach").catch(() => {});
 }

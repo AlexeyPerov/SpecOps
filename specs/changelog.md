@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 18:23 MSK — Update visible workspace Git badges during external Git operations
+
+- Keep visible windows eligible for event-driven Git status reads while another application has focus. Hidden windows defer reads, and periodic rechecks still require focus.
+
 ## 2026-12-05 18:17 MSK — Refresh visible workspace Git status after missed events
 
 - Focused windows resubmit demand every minute so the Git coordinator can recheck expired workspace summaries after external changes, including conflict resolution. The timer stops when the window loses focus or background Git has no enabled consumers.

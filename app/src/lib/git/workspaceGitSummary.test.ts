@@ -39,14 +39,14 @@ describe("workspace summary consumer service",()=>{
     a.unsubscribe();b.unsubscribe();hidden.unsubscribe();await flush();
     expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_sync",{demands:[],active:true});
   });
-  it("does no reading while unfocused or background Git is forbidden",async()=>{
+  it("does no reading while hidden or background Git is forbidden",async()=>{
     subscribeWorkspaceGitSummary("/repo",vi.fn());await flush();
     expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_sync",{demands:[{rootPath:"/repo",priority:1}],active:false});
     vi.mocked(isBackgroundGitAllowedInApp).mockReturnValue(false);setWorkspaceGitSummaryWindowActive(true);await flush();
     expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_sync",{demands:[],active:true});
     expect(resolveRepoRoot).not.toHaveBeenCalled();
   });
-  it("retains passive metadata demand on blur and reuses it when focus returns",async()=>{
+  it("retains passive metadata demand while hidden and reuses it when shown",async()=>{
     setWorkspaceGitSummaryWindowActive(true);subscribeWorkspaceGitSummary("/repo",vi.fn());await flush();
     setWorkspaceGitSummaryWindowActive(false);await flush();
     expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_sync",{demands:[{rootPath:"/repo",priority:1}],active:false});
@@ -91,7 +91,7 @@ describe("workspace summary consumer service",()=>{
     if (mode === "dispose") expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_detach");
     else expect(invoke).toHaveBeenLastCalledWith("workspace_git_summary_sync",{demands:[],active:mode!=="blur"});
   });
-  it("resyncs visible summaries without a watcher event and stops on blur", async () => {
+  it("resyncs visible summaries without a watcher event and stops polling when focus leaves", async () => {
     vi.useFakeTimers();
     setWorkspaceGitSummaryWindowActive(true);
     subscribeWorkspaceGitSummary("/repo", vi.fn());
@@ -102,10 +102,14 @@ describe("workspace summary consumer service",()=>{
     await vi.advanceTimersByTimeAsync(60_000);
     expect(invoke).toHaveBeenCalledWith("workspace_git_summary_sync", { demands: [{ rootPath: "/repo", priority: 1 }], active: true });
     expect(getWorkspaceGitSummarySnapshot("/repo").summary?.hasConflicts).toBe(false);
-    setWorkspaceGitSummaryWindowActive(false);
+    setWorkspaceGitSummaryWindowActive(true, false);
     await flush();
     vi.mocked(invoke).mockClear();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(invoke).not.toHaveBeenCalled();
+    send([], [{ key: "/repo", rootPath: "/repo", lease: "index-change", revision: 1, window: "main" }]);
+    await flush();
+    expect(queryRepositoryStatusSummary).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledWith("workspace_git_summary_complete", expect.objectContaining({ lease: "index-change", summary }));
   });
 });

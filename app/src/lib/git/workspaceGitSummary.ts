@@ -34,6 +34,7 @@ let publication = -1;
 function cancelRefreshWaiters(): void { for (const cancel of [...refreshWaiters]) cancel(); }
 const staleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let windowActive = false;
+let windowFocused = false;
 let startPromise: Promise<void> | null = null;
 let syncTail = Promise.resolve();
 let syncScheduled = false;
@@ -134,7 +135,7 @@ function demands(): { rootPath: string; priority: number }[] {
 }
 function scheduleSync(): void {
   if (!windowActive || !isBackgroundGitAllowedInApp()) cancelRefreshWaiters();
-  const needsRecheck = windowActive && isBackgroundGitAllowedInApp()
+  const needsRecheck = windowActive && windowFocused && isBackgroundGitAllowedInApp()
     && [...consumers].some(consumer => consumer.demand.enabled !== false);
   if (needsRecheck) {
     // Let the coordinator recheck expired entries even when filesystem events are missed.
@@ -178,8 +179,9 @@ export function subscribeWorkspaceGitSummary(path: string, listener: Consumer["l
     },
   };
 }
-export function setWorkspaceGitSummaryWindowActive(active: boolean): void {
-  if (windowActive === active) return;
+export function setWorkspaceGitSummaryWindowActive(active: boolean, focused = active): void {
+  if (windowActive === active && windowFocused === focused) return;
+  windowFocused = focused;
   windowActive = active;
   if (!active) cancelRefreshWaiters();
   if (consumers.size || startPromise) scheduleSync();
@@ -239,7 +241,7 @@ export function releaseWorkspaceGitSummary(path: string): void {
 export function disposeWorkspaceGitSummaryService(): void {
   const hadStarted = startPromise !== null;
   lifetime += 1;
-  disposed = true; windowActive = false; cancelRefreshWaiters();
+  disposed = true; windowActive = false; windowFocused = false; cancelRefreshWaiters();
   unlisten?.(); unlisten = null; unsubscribeState?.(); unsubscribeState = null; unsubscribeMutations?.(); unsubscribeMutations = null;
   for (const timer of staleTimers.values()) clearTimeout(timer);
   if (invalidateTimer) clearTimeout(invalidateTimer);

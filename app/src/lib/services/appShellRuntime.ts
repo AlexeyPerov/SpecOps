@@ -566,7 +566,7 @@ async function startAppShellRuntimeInner(
   });
 
   let summaryWindowFocused = await currentWindow.isFocused();
-  const syncSummaryActivity = () => setWorkspaceGitSummaryWindowActive(summaryWindowFocused && document.visibilityState !== "hidden");
+  const syncSummaryActivity = () => setWorkspaceGitSummaryWindowActive(document.visibilityState !== "hidden", summaryWindowFocused);
   syncSummaryActivity();
   document.addEventListener("visibilitychange", syncSummaryActivity);
   cleanupCallbacks.push(() => { document.removeEventListener("visibilitychange", syncSummaryActivity); disposeWorkspaceGitSummaryService(); });

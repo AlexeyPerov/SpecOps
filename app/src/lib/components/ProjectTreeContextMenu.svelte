@@ -38,6 +38,8 @@
     onNewFile?: (parentDirPath: string) => void;
     onNewFolder?: (parentDirPath: string) => void;
     onRename?: (path: string, kind: ProjectTreeNode["kind"]) => void;
+    /** Find in Project limited to the folder. Hidden when not provided. */
+    onFindInFolder?: (folderPath: string) => void;
   }
 
   let {
@@ -58,6 +60,7 @@
     onNewFile = () => {},
     onNewFolder = () => {},
     onRename = () => {},
+    onFindInFolder,
   }: Props = $props();
 
   let contextMenu = $state<{ x: number; y: number; target: ProjectTreeContextTarget } | null>(null);
@@ -234,6 +237,21 @@
       >
         New Folder…
     </button>
+    {#if !isFile && onFindInFolder}
+      <button
+        class="project-tree-context-item"
+        type="button"
+        role="menuitem"
+        onclick={(event) => {
+          event.stopPropagation();
+          const folder = nodePath ?? parentDirPath;
+          closeContextMenu();
+          onFindInFolder(folder);
+        }}
+      >
+        Find in Folder…
+      </button>
+    {/if}
     {#if menuTarget.node}
       <button class="project-tree-context-item" type="button" role="menuitem" onclick={() => { if (menuTarget.node) onToggleFavorite(menuTarget.node); closeContextMenu(); }}>
         {favoritePaths.has(normalizePathSync(menuTarget.node.path)) ? "Remove from Favorites" : "Add to Favorites"}

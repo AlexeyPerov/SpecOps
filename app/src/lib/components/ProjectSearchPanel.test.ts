@@ -20,7 +20,7 @@ describe("workspace search panel", () => {
   it("explains search-as-you-type and scope before the first search", () => {
     const { host } = mountComponent(ProjectSearchPanel, { workspaceRoot: "/ws" });
     expect(host.textContent).toContain("Type to search saved files");
-    expect(host.textContent).toContain("Skips hidden files, binary files");
+    expect(host.textContent).toContain("Skips files in .gitignore, binary files");
   });
   it("highlights a match far into a long line and displays a relative file path", () => {
     const { host } = mountComponent(ProjectSearchPanel, {
@@ -94,5 +94,38 @@ describe("workspace search panel", () => {
     await tick();
     // a.ts stays collapsed; only b.ts's match is shown.
     expect(host.querySelectorAll(".ps-match")).toHaveLength(1);
+  });
+
+  it("edits include/exclude patterns and the ignore-files toggle from the details row", async () => {
+    const onFiltersChange = vi.fn();
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo", onFiltersChange,
+      filters: { include: "", exclude: "", useIgnoreFiles: true },
+    });
+    expect(host.querySelector("input[aria-label='Files to include']")).toBeNull();
+    host.querySelector<HTMLButtonElement>("[data-ps-details-toggle]")!.click();
+    await tick();
+    const include = host.querySelector<HTMLInputElement>("input[aria-label='Files to include']")!;
+    include.value = "*.ts";
+    include.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(onFiltersChange).toHaveBeenCalledWith({ include: "*.ts" });
+    const exclude = host.querySelector<HTMLInputElement>("input[aria-label='Files to exclude']")!;
+    exclude.value = "vendor";
+    exclude.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(onFiltersChange).toHaveBeenCalledWith({ exclude: "vendor" });
+    const ignoreToggle = [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === ".gitignore")!;
+    expect(ignoreToggle.getAttribute("aria-pressed")).toBe("true");
+    ignoreToggle.click();
+    expect(onFiltersChange).toHaveBeenCalledWith({ useIgnoreFiles: false });
+  });
+
+  it("reveals the filter rows when opened with a folder scope", async () => {
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", focusNonce: 1,
+      filters: { include: "./src/lib", exclude: "", useIgnoreFiles: true },
+    });
+    await tick();
+    expect(host.querySelector<HTMLInputElement>("input[aria-label='Files to include']")?.value).toBe("./src/lib");
+    expect(host.querySelector("[data-ps-details-toggle]")?.classList.contains("search-control-btn-active")).toBe(true);
   });
 });

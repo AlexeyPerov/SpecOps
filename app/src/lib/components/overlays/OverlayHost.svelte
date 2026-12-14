@@ -45,9 +45,12 @@
   import type {
     OverlayHostApi,
     OverlayKind,
+    OpenOverlayOptions,
+    ProjectSearchFilters,
     ProjectSearchPanelState,
     ProjectSearchResultTarget,
   } from "./overlayHostTypes";
+  import { relativePathFromRoot } from "../../services/workspaceTraversal";
   import { escapeRegexForSearch } from "../../editor/searchQuery";
   import { onDestroy } from "svelte";
 
@@ -135,6 +138,11 @@
   const projectSearchQueryError = $derived(
     computeProjectSearchQueryError(projectSearchQuery, projectSearchRegex),
   );
+  let projectSearchFilters = $state<ProjectSearchFilters>({
+    include: "",
+    exclude: "",
+    useIgnoreFiles: true,
+  });
   let projectSearchResults = $state<ProjectSearchResult[]>([]);
   let projectSearchRunning = $state(false);
   let projectSearchStatus = $state("");
@@ -348,6 +356,9 @@
       caseSensitive: projectSearchCaseSensitive,
       wholeWord: projectSearchWholeWord,
       regex: projectSearchRegex,
+      include: projectSearchFilters.include,
+      exclude: projectSearchFilters.exclude,
+      useIgnoreFiles: projectSearchFilters.useIgnoreFiles,
     };
   }
 
@@ -535,7 +546,7 @@
       snippetInsertOpen,
   );
 
-  function openOverlay(kind: OverlayKind, options?: { focusReplace?: boolean }): void {
+  function openOverlay(kind: OverlayKind, options?: OpenOverlayOptions): void {
     switch (kind) {
       case "workspaceSwitcher":
         coordinator.closeOtherPickers('workspaceSwitcher');
@@ -583,8 +594,19 @@
         projectSearchOpen = true;
         projectSearchFocusReplace = options?.focusReplace ?? false;
         projectSearchNonce += 1;
-        if (seedProjectSearchFromSelection()) {
-          scheduleProjectSearch(0);
+        {
+          // "Find in Folder" scopes the search to that folder.
+          let filtersChanged = false;
+          if (options?.includeFolder !== undefined && activeWorkspaceRoot) {
+            const relative = relativePathFromRoot(options.includeFolder, activeWorkspaceRoot);
+            const include = relative ? `./${relative}` : "";
+            filtersChanged = include !== projectSearchFilters.include;
+            projectSearchFilters = { ...projectSearchFilters, include };
+          }
+          const seeded = seedProjectSearchFromSelection();
+          if (seeded || filtersChanged) {
+            scheduleProjectSearch(0);
+          }
         }
         break;
       case "addMultiple":
@@ -688,6 +710,7 @@
     results: projectSearchResults,
     running: projectSearchRunning,
     status: projectSearchStatus,
+    filters: projectSearchFilters,
   });
 
 
@@ -751,6 +774,20 @@
   function setProjectSearchHeight(heightPx: number): void {
     projectSearchHeightPx = heightPx;
   }
+  /** Pattern edits wait for a typing pause; the ignore-files toggle runs now. */
+  function setProjectSearchFilters(patch: Partial<ProjectSearchFilters>): void {
+    const next = { ...projectSearchFilters, ...patch };
+    if (
+      next.include === projectSearchFilters.include
+      && next.exclude === projectSearchFilters.exclude
+      && next.useIgnoreFiles === projectSearchFilters.useIgnoreFiles
+    ) {
+      return;
+    }
+    const toggled = next.useIgnoreFiles !== projectSearchFilters.useIgnoreFiles;
+    projectSearchFilters = next;
+    scheduleProjectSearch(toggled ? 0 : PROJECT_SEARCH_TYPE_DELAY_MS);
+  }
 
   export {
     api,
@@ -766,6 +803,7 @@
     setProjectSearchWholeWord,
     setProjectSearchRegex,
     setProjectSearchHeight,
+    setProjectSearchFilters,
   };
 
   function onCommandPaletteSelect(commandId: string): void {

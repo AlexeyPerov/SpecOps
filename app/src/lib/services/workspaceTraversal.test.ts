@@ -124,3 +124,67 @@ describe("enumerateCatalogWorkspaceFiles", () => {
     ].sort((a, b) => a.localeCompare(b)));
   });
 });
+
+describe("enumerateCatalogWorkspaceFiles — ignore files and dot entries", () => {
+  const dir = (name: string): WorkspaceListEntry => ({ name, isDirectory: true, isFile: false });
+  const file = (name: string): WorkspaceListEntry => ({ name, isDirectory: false, isFile: true });
+  const tree: Record<string, WorkspaceListEntry[]> = {
+    "/ws": [
+      dir(".git"), dir(".github"), dir(".svelte-kit"), dir("Library"), dir("Assets"), dir("pkg"),
+      file(".gitignore"), file(".env.example"), file(".DS_Store"), file("debug.log"), file("README.md"),
+    ],
+    "/ws/.github": [dir("workflows")],
+    "/ws/.github/workflows": [file("ci.yml")],
+    "/ws/Library": [file("cache.bin.txt")],
+    "/ws/Assets": [file("Player.cs"), file("Player.cs.meta")],
+    "/ws/pkg": [file(".gitignore"), file("keep.log"), file("gen.ts"), dir("out")],
+    "/ws/pkg/out": [file("x.ts")],
+  };
+  const texts: Record<string, string> = {
+    "/ws/.gitignore": "Library/\n*.log\n*.meta\n",
+    "/ws/.git/info/exclude": "README.md\n",
+    "/ws/pkg/.gitignore": "!keep.log\ngen.ts\nout/\n",
+  };
+  const listed: string[] = [];
+  const readDir = async (path: string) => {
+    listed.push(path);
+    const entries = tree[path];
+    if (!entries) throw new Error(`no dir ${path}`);
+    return entries;
+  };
+  const readTextFile = async (path: string) => {
+    const text = texts[path];
+    if (text === undefined) throw new Error("missing");
+    return text;
+  };
+
+  it("honours .gitignore (nested, negated, info/exclude) and lists dot files except VCS/caches", async () => {
+    listed.length = 0;
+    const result = await enumerateCatalogWorkspaceFiles("/ws", { readDir, readTextFile });
+    expect(result.paths).toEqual([
+      "/ws/.env.example",
+      "/ws/.github/workflows/ci.yml",
+      "/ws/.gitignore",
+      "/ws/Assets/Player.cs",
+      "/ws/pkg/.gitignore",
+      "/ws/pkg/keep.log",
+    ].sort((a, b) => a.localeCompare(b)));
+    // Ignored and skipped folders are never listed.
+    expect(listed).not.toContain("/ws/Library");
+    expect(listed).not.toContain("/ws/.git");
+    expect(listed).not.toContain("/ws/.svelte-kit");
+    expect(listed).not.toContain("/ws/pkg/out");
+    expect(result.ignoreRuleSets?.map((set) => set.base)).toEqual(["", "pkg"]);
+  });
+
+  it("lists ignored files when ignore files are turned off", async () => {
+    const result = await enumerateCatalogWorkspaceFiles("/ws", {
+      readDir, readTextFile, respectIgnoreFiles: false,
+    });
+    expect(result.paths).toContain("/ws/Library/cache.bin.txt");
+    expect(result.paths).toContain("/ws/README.md");
+    expect(result.paths).toContain("/ws/pkg/out/x.ts");
+    expect(result.paths).not.toContain("/ws/.DS_Store");
+    expect(result.ignoreRuleSets).toBeUndefined();
+  });
+});

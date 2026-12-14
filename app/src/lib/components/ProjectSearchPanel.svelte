@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     DEFAULT_CONSOLE_HEIGHT_PX,
     MIN_CONSOLE_HEIGHT_PX,
@@ -9,6 +9,7 @@
   import { startPointerDrag } from "./pointerDrag";
   import { relativePathFromRoot } from "../services/workspaceTraversal";
   import { emptySet } from "../collections/emptyCollections";
+  import type { ProjectSearchFilters } from "./overlays/overlayHostTypes";
 
   interface Props {
     workspaceRoot?: string | null;
@@ -45,6 +46,9 @@
       match: { line: number; column: number; length: number },
       options?: { focusEditor?: boolean },
     ) => void;
+    /** "Files to include / exclude" and the ignore-files toggle. */
+    filters?: ProjectSearchFilters;
+    onFiltersChange?: (patch: Partial<ProjectSearchFilters>) => void;
   }
 
   let {
@@ -72,6 +76,8 @@
     onRunSearch,
     onReplaceAll,
     onOpenResult,
+    filters = { include: "", exclude: "", useIgnoreFiles: true },
+    onFiltersChange,
   }: Props = $props();
 
   let isResizing = $state(false);
@@ -91,6 +97,11 @@
   let findInputEl: HTMLInputElement | null = $state(null);
   let replaceInputEl: HTMLInputElement | null = $state(null);
   let resultsEl: HTMLDivElement | null = $state(null);
+  /** Include/exclude rows; shown on demand, and whenever a filter is set. */
+  let showDetails = $state(false);
+  const filtersActive = $derived(
+    Boolean(filters.include.trim() || filters.exclude.trim()) || !filters.useIgnoreFiles,
+  );
 
   /** Navigation and replacement are disabled when the query is blank or invalid. */
   const canSearch = $derived(query.length > 0 && !queryError);
@@ -198,10 +209,14 @@
   }
 
   // Re-focus when an opener asks for it (e.g. Cmd+Shift+R should land in Replace).
+  // "Find in Folder" sets an include pattern, so reveal the filter rows then.
   $effect(() => {
     if (focusNonce > 0) {
       if (focusReplace) {
         showReplace = true;
+      }
+      if (untrack(() => filtersActive)) {
+        showDetails = true;
       }
       void focusField();
     }
@@ -408,6 +423,17 @@
         <button
           type="button"
           class="search-control-btn"
+          class:search-control-btn-active={filtersActive}
+          title={showDetails ? "Hide file filters" : "Files to include / exclude"}
+          aria-expanded={showDetails}
+          data-ps-details-toggle
+          onclick={() => (showDetails = !showDetails)}
+        >
+          &hellip;
+        </button>
+        <button
+          type="button"
+          class="search-control-btn"
           title="Close (Escape)"
           onclick={() => onClose?.()}
         >
@@ -440,13 +466,54 @@
       {/if}
     </div>
 
+    {#if showDetails}
+      <div class="ps-form" role="group" aria-label="File filters">
+        <div class="ps-row">
+          <div class="ps-chevron-spacer"></div>
+          <input
+            type="text"
+            class="ps-input"
+            placeholder="Files to include (e.g. *.ts, ./src, docs)"
+            aria-label="Files to include"
+            value={filters.include}
+            oninput={(e) => onFiltersChange?.({ include: (e.currentTarget as HTMLInputElement).value })}
+            onkeydown={handleKeydown}
+          />
+        </div>
+        <div class="ps-row">
+          <div class="ps-chevron-spacer"></div>
+          <input
+            type="text"
+            class="ps-input"
+            placeholder="Files to exclude (e.g. *.test.ts, vendor)"
+            aria-label="Files to exclude"
+            value={filters.exclude}
+            oninput={(e) => onFiltersChange?.({ exclude: (e.currentTarget as HTMLInputElement).value })}
+            onkeydown={handleKeydown}
+          />
+          <button
+            type="button"
+            class="search-control-btn search-control-btn-wide"
+            class:search-control-btn-active={filters.useIgnoreFiles}
+            aria-pressed={filters.useIgnoreFiles}
+            title={filters.useIgnoreFiles
+              ? "Skipping files matched by .gitignore / .ignore — click to search them too"
+              : "Searching files matched by .gitignore / .ignore — click to skip them"}
+            onclick={() => onFiltersChange?.({ useIgnoreFiles: !filters.useIgnoreFiles })}
+          >
+            .gitignore
+          </button>
+        </div>
+      </div>
+    {/if}
+
     {#if queryError}
       <div class="ps-query-error" role="alert">{queryError}</div>
     {/if}
 
     <div class="ps-status" role="status" aria-live="polite">{status || (query ? "" : "Type to search saved files in the workspace.")}</div>
     <div class="ps-scope" title={workspaceRoot ?? undefined}>
-      Skips hidden files, binary files and dependency/build folders (node_modules, dist, build, target…)
+      {filters.useIgnoreFiles ? "Skips files in .gitignore, " : "Includes files in .gitignore; skips "}binary files, VCS and dependency/build folders (node_modules, dist, build, target…)
     </div>
 
     <div

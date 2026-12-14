@@ -134,5 +134,14 @@ describe("replaceInProjectFile", () => {
     const result = await replaceInProjectFile(root, `${root}/node_modules/a.js`, litQuery("f", "b"));
     expect(result).toMatchObject({ ok: false, count: 0 });
     expect(readFileMock).not.toHaveBeenCalled();
+    const git = await replaceInProjectFile(root, `${root}/.git/config`, litQuery("f", "b"));
+    expect(git).toMatchObject({ ok: false, count: 0 });
+    expect(readFileMock).not.toHaveBeenCalled();
+  });
+
+  it("replaces inside dot folders that search lists (e.g. .github)", async () => {
+    readFileMock.mockResolvedValue(new TextEncoder().encode("runs-on: foo"));
+    const result = await replaceInProjectFile(root, `${root}/.github/workflows/ci.yml`, litQuery("foo", "bar"));
+    expect(result).toMatchObject({ ok: true, count: 1 });
   });
 });

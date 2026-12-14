@@ -28,6 +28,11 @@ import {
   type ProjectSearchResult,
 } from "../../services/projectSearch";
 import { replaceInProjectFile } from "../../services/projectFileOps";
+import { compileSearchGlobs } from "../../services/ignorePatterns";
+import {
+  enumerateCatalogWorkspaceFiles,
+  relativePathFromRoot,
+} from "../../services/workspaceTraversal";
 import {
   createSearchQuery,
   validateSearchQuery,
@@ -56,6 +61,12 @@ export interface ProjectSearchQueryState {
   caseSensitive: boolean;
   wholeWord: boolean;
   regex: boolean;
+  /** "Files to include" globs (comma-separated). */
+  include?: string;
+  /** "Files to exclude" globs (comma-separated). */
+  exclude?: string;
+  /** Honour `.gitignore` / `.ignore` files (default true). */
+  useIgnoreFiles?: boolean;
 }
 
 export interface OverlayHostHandlersDeps {
@@ -112,6 +123,26 @@ export interface OverlayHostHandlersDeps {
   // --- Heading / bookmark ---
   setHeadingJumpOpen: (open: boolean) => void;
   setBookmarkListOpen: (open: boolean) => void;
+}
+
+/**
+ * Apply "files to include / exclude" to absolute paths, or null when neither
+ * field has a pattern (nothing filtered).
+ */
+export function filterSearchPaths(
+  paths: readonly string[],
+  root: string,
+  state: Pick<ProjectSearchQueryState, "include" | "exclude">,
+): string[] | null {
+  const include = compileSearchGlobs(state.include ?? "");
+  const exclude = compileSearchGlobs(state.exclude ?? "");
+  if (!include && !exclude) {
+    return null;
+  }
+  return paths.filter((path) => {
+    const relative = relativePathFromRoot(path, root);
+    return (!include || include(relative)) && (!exclude || !exclude(relative));
+  });
 }
 
 /** Minimum delay between streamed result-list updates during a scan. */
@@ -172,9 +203,33 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       }
       // Capture entries rather than asking the active registry again after an await.
       // A watcher may already have started rebuilding this same catalog.
-      const paths = snapshot?.entries.map(entry => entry.absolutePath);
-      const directorySuffix = snapshot?.partialErrors.length
-        ? `, ${snapshot.partialErrors.length} folders unreadable` : "";
+      let paths = snapshot?.entries.map(entry => entry.absolutePath);
+      let unreadableFolders = snapshot?.partialErrors.length ?? 0;
+      if (state.useIgnoreFiles === false) {
+        // The catalog leaves ignored files out; list the workspace again
+        // without ignore files for this search only.
+        deps.setProjectSearchStatus("Listing files, including ignored ones…");
+        const listing = await enumerateCatalogWorkspaceFiles(root, {
+          respectIgnoreFiles: false,
+          isCancelled: () => !isCurrent(),
+        });
+        if (!isCurrent()) return;
+        paths = listing.paths;
+        unreadableFolders = listing.partialErrors.length;
+      }
+      const filtered = filterSearchPaths(paths ?? [], root, state);
+      const filtersActive = filtered !== null;
+      if (filtered !== null) {
+        paths = filtered;
+        if (paths.length === 0) {
+          deps.setProjectSearchResults([]);
+          deps.setProjectSearchStatus("No files match the include/exclude patterns.");
+          return;
+        }
+      }
+      const directorySuffix = unreadableFolders
+        ? `, ${unreadableFolders} folders unreadable` : "";
+      const filterSuffix = filtersActive ? " (filtered)" : "";
       const totalLabel = paths ? `/${paths.length}` : "";
       let scannedCount = 0;
       let lastProgress = 0;
@@ -240,8 +295,8 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       const largeSuffix = outcome.skippedLarge ? `, ${outcome.skippedLarge} over 4 MB skipped` : "";
       deps.setProjectSearchStatus(
         matches === 0
-          ? `No results in ${outcome.scannedFiles} file${outcome.scannedFiles === 1 ? "" : "s"}${unreadableSuffix}${largeSuffix}${directorySuffix}`
-          : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${
+          ? `No results in ${outcome.scannedFiles} file${outcome.scannedFiles === 1 ? "" : "s"}${filterSuffix}${unreadableSuffix}${largeSuffix}${directorySuffix}`
+          : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${filterSuffix}${
               outcome.truncated ? " (limit reached — refine the search to see all matches)" : ""
             }${unreadableSuffix}${largeSuffix}${directorySuffix}`,
       );

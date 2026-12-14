@@ -4,6 +4,7 @@ import { exists, mkdir, readFile, remove, rename } from "@tauri-apps/plugin-fs";
 import { atomicWriteTextFile } from "./atomicWrite";
 import type { DiskFingerprint } from "../domain/contracts";
 import { SKIPPED_DIRECTORY_NAMES } from "./folderOpenableFiles";
+import { shouldSkipCatalogPath } from "./workspaceFileCatalog";
 import {
   beginSaveInFlight,
   clearSaveInFlight,
@@ -190,7 +191,10 @@ export async function replaceInProjectFile(
   if (!isPathUnderRoot(filePath, workspaceRoot)) {
     return { ok: false, reason: "File is outside the workspace.", count: 0 };
   }
-  if (isBlockedProjectTreeDirectory(parentDirectory(filePath), workspaceRoot)) {
+  // Same name policy as the search catalog, so every file Find in Project
+  // lists (including dot folders such as `.github`) can be replaced, while
+  // VCS internals and dependency folders stay off-limits.
+  if (shouldSkipCatalogPath(workspaceRoot, normalizePathSync(filePath))) {
     return { ok: false, reason: "Cannot modify files in this folder.", count: 0 };
   }
   // Read raw bytes and strict-decode, mirroring the open-file path (C5). A

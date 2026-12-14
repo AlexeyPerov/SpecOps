@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceFileCatalog } from "./workspaceFileCatalog";
 import { normalizePathSync } from "./diskFingerprint";
 import type { EnumerateOpenableFilesResult } from "./workspaceTraversal";
+import { parseIgnoreFile } from "./ignorePatterns";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -578,5 +579,47 @@ describe("catalog idle waits", () => {
     catalog.setWorkspaceRoot("/other");
     await pending;
     catalog.dispose();
+  });
+});
+
+describe("workspaceFileCatalog — ignore files", () => {
+  it("applies the enumeration's ignore rules to watcher-created files", async () => {
+    const enumerate = vi.fn(async () => ({
+      paths: ["/ws/a.ts"],
+      partialErrors: [],
+      cancelled: false,
+      ignoreRuleSets: [{ base: "", rules: parseIgnoreFile("Library/\n*.log\n") }],
+    }));
+    const catalog = createWorkspaceFileCatalog({ enumerate });
+    catalog.setWorkspaceRoot("/ws");
+    catalog.ensureReady();
+    await vi.waitFor(() => expect(catalog.getSnapshot().status).toBe("ready"));
+
+    catalog.notifyFilesystemChange("/ws/Library/Artifacts/abc", "create");
+    catalog.notifyFilesystemChange("/ws/debug.log", "create");
+    catalog.notifyFilesystemChange("/ws/.github/ci.yml", "create");
+    catalog.notifyFilesystemChange("/ws/src/b.ts", "create");
+
+    expect(catalog.getSnapshot().entries.map((entry) => entry.relativePath)).toEqual([
+      ".github/ci.yml",
+      "a.ts",
+      "src/b.ts",
+    ]);
+    catalog.dispose();
+  });
+
+  it("rebuilds when an ignore file changes", async () => {
+    vi.useFakeTimers();
+    const enumerate = vi.fn(async () => ({ paths: ["/ws/a.ts"], partialErrors: [], cancelled: false }));
+    const catalog = createWorkspaceFileCatalog({ enumerate, invalidateDebounceMs: 50 });
+    catalog.setWorkspaceRoot("/ws");
+    catalog.ensureReady();
+    await vi.waitFor(() => expect(catalog.getSnapshot().status).toBe("ready"));
+
+    catalog.notifyFilesystemChange("/ws/pkg/.gitignore", "modify");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(enumerate).toHaveBeenCalledTimes(2);
+    catalog.dispose();
+    vi.useRealTimers();
   });
 });

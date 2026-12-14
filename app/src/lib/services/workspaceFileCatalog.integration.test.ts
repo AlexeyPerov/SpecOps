@@ -86,8 +86,9 @@ describe("workspace file catalog (integration)", () => {
 
   it("enumerates openable files end-to-end without reading contents", async () => {
     stageFs("/ws", {
-      "/ws": ["src/", "README", ".hidden"],
+      "/ws": ["src/", "README", ".hidden", ".DS_Store", ".git/"],
       "/ws/src": ["a.ts", "b.md"],
+      "/ws/.git": ["config"],
     });
     const catalog = createWorkspaceFileCatalog({ invalidateDebounceMs: 50 });
     activateCatalog(catalog, "/ws");
@@ -97,8 +98,10 @@ describe("workspace file catalog (integration)", () => {
     expect(paths.some((p) => p.endsWith("/ws/src/a.ts"))).toBe(true);
     expect(paths.some((p) => p.endsWith("/ws/src/b.md"))).toBe(true);
     expect(paths.some((p) => p.endsWith("/ws/README"))).toBe(true);
-    // Hidden file filtered by traversal policy.
-    expect(paths.some((p) => p.endsWith(".hidden"))).toBe(false);
+    // Dot files are searchable; VCS internals and OS metadata are not.
+    expect(paths.some((p) => p.endsWith(".hidden"))).toBe(true);
+    expect(paths.some((p) => p.endsWith(".DS_Store"))).toBe(false);
+    expect(paths.some((p) => p.includes("/.git/"))).toBe(false);
     catalog.dispose();
   });
 

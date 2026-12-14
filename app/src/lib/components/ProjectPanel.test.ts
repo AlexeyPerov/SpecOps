@@ -140,3 +140,24 @@ it("shows an icon with a tooltip and pressed state for hidden files", () => {
   expect(button.querySelector("svg")).not.toBeNull();
   button.click(); expect(toggle).toHaveBeenCalledWith(false);
 });
+
+it("offers Find in Folder for folders and the workspace root, not for files", () => {
+  favorites.entries = [];
+  const findInFolder = vi.fn();
+  const nodes = [dir("/repo/docs"), { name: "a.md", path: "/repo/a.md", kind: "file" as const }];
+  const { host } = mountComponent(ProjectPanel, { workspaceRoot: "/repo", rootNodes: nodes, onFindInFolder: findInFolder });
+  flushSync();
+  const menuItem = () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((button) => button.textContent?.trim() === "Find in Folder…");
+  host.querySelector<HTMLButtonElement>('[data-path="/repo/a.md"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+  flushSync();
+  expect(menuItem()).toBeUndefined();
+  host.querySelector<HTMLButtonElement>('[data-path="/repo/docs"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+  flushSync();
+  menuItem()!.click();
+  expect(findInFolder).toHaveBeenCalledWith("/repo/docs");
+  host.querySelector(".project-panel-body")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+  flushSync();
+  menuItem()!.click();
+  expect(findInFolder).toHaveBeenLastCalledWith("/repo");
+});

@@ -100,6 +100,8 @@
     onRefresh: () => void | Promise<void>;
     /** Opens the Find-in-Project panel scoped to the active workspace. */
     onOpenSearch?: () => void;
+    /** Opens Find in Project limited to a folder (project tree context menu). */
+    onFindInFolder?: (folderPath: string) => void;
     onToggleHidden: (next: boolean) => void | Promise<void>;
     onToggleCollapsed: (next: boolean) => void;
     onPanelWidthChange: (widthPx: number) => void;
@@ -244,6 +246,8 @@
     onRegexChange: (value: boolean) => void;
     onRunSearch: () => void;
     onReplaceAll: () => void;
+    filters: import("./overlays/overlayHostTypes").ProjectSearchFilters;
+    onFiltersChange: (patch: Partial<import("./overlays/overlayHostTypes").ProjectSearchFilters>) => void;
     onOpenResult: (
       path: string,
       match: { line: number; column: number; length: number },
@@ -709,6 +713,7 @@
         panelWidthPx={projectTree.panelWidthPx}
         onRefresh={projectTree.onRefresh}
         onOpenSearch={projectTree.onOpenSearch}
+        onFindInFolder={projectTree.onFindInFolder}
         onToggleHidden={projectTree.onToggleHidden}
         onToggleCollapsed={projectTree.onToggleCollapsed}
         onPanelWidthChange={projectTree.onPanelWidthChange}
@@ -757,6 +762,8 @@
         onRunSearch={projectSearch.onRunSearch}
         onReplaceAll={projectSearch.onReplaceAll}
         onOpenResult={projectSearch.onOpenResult}
+        filters={projectSearch.filters}
+        onFiltersChange={projectSearch.onFiltersChange}
       />
     {/if}
     {#if consoleOpen}

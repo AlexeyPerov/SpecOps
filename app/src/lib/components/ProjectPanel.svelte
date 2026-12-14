@@ -54,6 +54,8 @@
     onRefresh?: () => void;
     /** Opens the Find-in-Project panel scoped to this workspace. */
     onOpenSearch?: () => void;
+    /** Find in Project limited to a folder (context menu). */
+    onFindInFolder?: (folderPath: string) => void;
     onToggleHidden?: (next: boolean) => void;
     onToggleCollapsed?: (next: boolean) => void;
     onPanelWidthChange?: (width: number) => void;
@@ -93,6 +95,7 @@
     panelWidthPx = DEFAULT_PROJECT_PANEL_WIDTH_PX,
     onRefresh = () => {},
     onOpenSearch = () => {},
+    onFindInFolder,
     onToggleHidden = () => {},
     onToggleCollapsed = () => {},
     onPanelWidthChange = () => {},
@@ -694,6 +697,7 @@
   onOpenFile={onOpenFile}
   onNewFile={(parent) => startDraft("file", parent)}
   onNewFolder={(parent) => startDraft("directory", parent)}
+  {onFindInFolder}
   onRename={(path, kind) => { draft = null; renaming = { path, kind }; }}
   onCalculateFolderSize={calculateFolderSize}
   onCancelFolderSize={(path) => sizes.cancel(path)}

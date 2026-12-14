@@ -7,11 +7,13 @@
 import { normalizePathForStorage, normalizePathSync } from "./diskFingerprint";
 import {
   enumerateCatalogWorkspaceFiles,
+  IGNORE_FILE_NAMES,
+  isCatalogSkippedName,
   normalizeWorkspaceRoot,
   relativePathFromRoot,
-  shouldSkipHeavyDirectoryName,
   type EnumerateOpenableFilesResult,
 } from "./workspaceTraversal";
+import { isPathOrParentIgnored, type IgnoreRuleSet } from "./ignorePatterns";
 import { isCatalogFilePath } from "./fileContentKind";
 import type { FileWatcherEventKind } from "./fileWatcher";
 
@@ -118,9 +120,10 @@ function directoryOf(path: string): string {
 }
 
 /**
- * True when a path would be skipped by the full workspace traversal
- * (dot segments, heavy dirs like node_modules). Used so incremental watcher
- * creates cannot inject entries the rebuild would never list.
+ * True when a path would be skipped by the full workspace traversal's name
+ * policy (VCS folders, tool caches, heavy dirs like node_modules). Used so
+ * incremental watcher creates cannot inject entries the rebuild would never
+ * list. Ignore-file rules are checked separately.
  */
 export function shouldSkipCatalogPath(root: string, normalizedPath: string): boolean {
   const relative = relativePathFromRoot(normalizedPath, root);
@@ -129,16 +132,16 @@ export function shouldSkipCatalogPath(root: string, normalizedPath: string): boo
   }
   const segments = relative.split("/").filter(Boolean);
   for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index]!;
-    if (segment.startsWith(".")) {
-      return true;
-    }
-    // Heavy-dir names apply to parent directories only (same as full enumeration).
-    if (index < segments.length - 1 && shouldSkipHeavyDirectoryName(segment)) {
+    if (isCatalogSkippedName(segments[index]!, index < segments.length - 1)) {
       return true;
     }
   }
   return false;
+}
+
+function isIgnoreFilePath(path: string): boolean {
+  return (IGNORE_FILE_NAMES as readonly string[]).includes(basenameOf(path))
+    || /\/\.git\/info\/exclude$/i.test(path.replace(/\\/g, "/"));
 }
 
 function toEntry(root: string, absolutePath: string): WorkspaceFileEntry {
@@ -177,6 +180,8 @@ export function createWorkspaceFileCatalog(
   let entryKeys = new Set<string>();
   let partialErrors: string[] = [];
   let errorMessage: string | null = null;
+  /** Ignore rules from the last enumeration, applied to watcher-created files. */
+  let ignoreRuleSets: readonly IgnoreRuleSet[] = [];
   let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
   /** A watcher rebuild came due while an enumeration was still running. */
   let rebuildAfterLoad = false;
@@ -291,6 +296,10 @@ export function createWorkspaceFileCatalog(
     if (!isCatalogFilePath(path) || shouldSkipCatalogPath(root, path)) {
       return false;
     }
+    if (ignoreRuleSets.length > 0
+      && isPathOrParentIgnored(ignoreRuleSets, relativePathFromRoot(path, root))) {
+      return false;
+    }
     if (entryKeys.has(key)) {
       return false;
     }
@@ -369,6 +378,7 @@ export function createWorkspaceFileCatalog(
           return;
         }
         setEntries(toEntries(root, result.paths));
+        ignoreRuleSets = result.ignoreRuleSets ?? [];
         partialErrors = [...result.partialErrors];
         status = "ready";
         errorMessage = null;
@@ -379,6 +389,7 @@ export function createWorkspaceFileCatalog(
           return;
         }
         setEntries([]);
+        ignoreRuleSets = [];
         partialErrors = [];
         status = "error";
         errorMessage = error instanceof Error ? error.message : String(error);
@@ -415,6 +426,7 @@ export function createWorkspaceFileCatalog(
         workspaceRoot = null;
         status = "idle";
         setEntries([]);
+        ignoreRuleSets = [];
         partialErrors = [];
         errorMessage = null;
         emit();
@@ -430,6 +442,7 @@ export function createWorkspaceFileCatalog(
       generation += 1;
       workspaceRoot = normalized;
       setEntries([]);
+      ignoreRuleSets = [];
       partialErrors = [];
       errorMessage = null;
       status = "idle";
@@ -478,6 +491,12 @@ export function createWorkspaceFileCatalog(
       if (changedPath) {
         const normalizedChanged = normalizePathSync(changedPath);
         if (!pathIsUnderRoot(normalizedChanged, root)) {
+          return;
+        }
+        // An edited, added or removed ignore file changes which files are
+        // listed anywhere below it: rebuild.
+        if (isIgnoreFilePath(normalizedChanged)) {
+          scheduleRebuild();
           return;
         }
         // Only apply incremental updates once the initial build is ready.
@@ -532,6 +551,7 @@ export function createWorkspaceFileCatalog(
       workspaceRoot = null;
       status = "idle";
       setEntries([]);
+      ignoreRuleSets = [];
       partialErrors = [];
       errorMessage = null;
       incrementalAdds = 0;

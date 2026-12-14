@@ -70,6 +70,18 @@ export interface OverlayHostApi {
 export interface OpenOverlayOptions {
   /** For project search: whether to focus the replace field. */
   focusReplace?: boolean;
+  /** For project search: limit the search to this folder (absolute path). */
+  includeFolder?: string;
+}
+
+/** Find in Project file filters ("files to include / exclude", ignore files). */
+export interface ProjectSearchFilters {
+  /** Comma-separated globs; empty = every file. */
+  include: string;
+  /** Comma-separated globs; empty = nothing extra excluded. */
+  exclude: string;
+  /** Honour `.gitignore` / `.ignore` files. */
+  useIgnoreFiles: boolean;
 }
 
 /** Snapshot of the project-search panel state (fed to AppShell's prop). */
@@ -87,6 +99,7 @@ export interface ProjectSearchPanelState {
   results: ProjectSearchResult[];
   running: boolean;
   status: string;
+  filters: ProjectSearchFilters;
 }
 
 /**
@@ -114,6 +127,7 @@ export interface OverlayHostBound {
   setProjectSearchWholeWord: (value: boolean) => void;
   setProjectSearchRegex: (value: boolean) => void;
   setProjectSearchHeight: (heightPx: number) => void;
+  setProjectSearchFilters: (patch: Partial<ProjectSearchFilters>) => void;
   runProjectSearch: () => Promise<void>;
   replaceAllInProject: () => Promise<void>;
   openProjectSearchResult: (

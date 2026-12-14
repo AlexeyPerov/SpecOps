@@ -86,6 +86,7 @@
     results: [],
     running: false,
     status: "",
+    filters: { include: "", exclude: "", useIgnoreFiles: true },
   };
 
   // Re-export so +page.svelte can `import type { AppShellHostBound }`.
@@ -593,6 +594,8 @@
     onRunSearch: handleProjectSearchRun,
     onReplaceAll: handleProjectSearchReplaceAll,
     onOpenResult: handleProjectSearchOpenResult,
+    filters: psPanel.filters,
+    onFiltersChange: (patch) => overlayHost?.setProjectSearchFilters(patch),
   }}
   activityRail={{
     show: true,
@@ -633,6 +636,8 @@
     collapsed: !showProjectPanel,
     panelWidthPx: workspaceLayout.projectPanelWidthPx,
     onOpenSearch: () => overlayHost?.api.openOverlay("projectSearch"),
+    onFindInFolder: (folderPath) =>
+      overlayHost?.api.openOverlay("projectSearch", { includeFolder: folderPath }),
     onRefresh: () => {
       workspaceFileCatalogRegistry.refresh();
       return projectTreeHandlers.refreshProjectTree();

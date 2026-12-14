@@ -3,9 +3,15 @@
  * Enumerates openable files without reading file contents.
  */
 
-import { readDir, type DirEntry } from "@tauri-apps/plugin-fs";
+import { readDir, readTextFile, type DirEntry } from "@tauri-apps/plugin-fs";
 import { isOpenableFilePath } from "../editor/editorLanguage";
 import { isCatalogFilePath } from "./fileContentKind";
+import {
+  isIgnoredEntry,
+  parseIgnoreFile,
+  type IgnoreRule,
+  type IgnoreRuleSet,
+} from "./ignorePatterns";
 import { normalizePathForStorage, normalizePathSync } from "./diskFingerprint";
 
 export const SKIPPED_DIRECTORY_NAMES = new Set([
@@ -17,6 +23,31 @@ export const SKIPPED_DIRECTORY_NAMES = new Set([
   ".venv",
   "__pycache__",
 ]);
+
+/**
+ * Names the file catalog (Quick Open, Find in Project) never lists, even
+ * though it includes other dot files and folders: version-control internals,
+ * IDE state and common tool caches. Projects describe the rest of their
+ * generated output in `.gitignore`, which the catalog honours.
+ */
+export const CATALOG_SKIPPED_NAMES = new Set([
+  ".git", ".svn", ".hg", ".jj", ".bzr",
+  ".ds_store", "thumbs.db", ".trash",
+  ".idea", ".vs",
+  ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".cache", ".angular",
+  ".gradle", ".dart_tool", ".pub-cache",
+  ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+  ".terraform", ".yarn", ".npm", ".pnpm-store",
+]);
+
+/** True when the catalog skips this file or folder name outright. */
+export function isCatalogSkippedName(name: string, isDirectory: boolean): boolean {
+  const lower = name.toLowerCase();
+  return CATALOG_SKIPPED_NAMES.has(lower) || (isDirectory && SKIPPED_DIRECTORY_NAMES.has(lower));
+}
+
+/** Ignore files read in every folder, in increasing precedence. */
+export const IGNORE_FILE_NAMES = [".gitignore", ".ignore"] as const;
 
 export type WorkspaceListEntry = Pick<DirEntry, "name" | "isDirectory" | "isFile"> & {
   isHidden?: boolean;
@@ -100,6 +131,18 @@ export interface EnumerateOpenableFilesOptions {
   skipSymlinks?: boolean;
   /** Injectable directory listing (e.g. shared workspace directory cache). */
   readDir?: (path: string) => Promise<WorkspaceListEntry[]>;
+  /**
+   * Catalog policy: list dot files and folders too, except
+   * {@link CATALOG_SKIPPED_NAMES} and the heavy folders. Overrides `showHidden`.
+   */
+  includeDotEntries?: boolean;
+  /**
+   * Skip files and folders matched by `.gitignore` / `.ignore` files (and the
+   * root `.git/info/exclude`). Ignored folders are not descended.
+   */
+  respectIgnoreFiles?: boolean;
+  /** Injectable text read for ignore files. */
+  readTextFile?: (path: string) => Promise<string>;
 }
 
 export interface EnumerateOpenableFilesResult {
@@ -109,6 +152,11 @@ export interface EnumerateOpenableFilesResult {
   cancelled: boolean;
   /** True when the walk stopped early at a depth or entry-count cap. */
   truncated?: boolean;
+  /**
+   * Ignore rules found during the walk (outermost folders first), so later
+   * single-path checks (watcher-created files) follow the same rules.
+   */
+  ignoreRuleSets?: IgnoreRuleSet[];
 }
 
 /**
@@ -121,7 +169,14 @@ const MAX_TRAVERSAL_ENTRIES = 100_000;
 /** Directory listings in flight at once during enumeration. */
 const TRAVERSAL_CONCURRENCY = 8;
 
-type PendingDirectory = { path: string; depth: number };
+type PendingDirectory = {
+  path: string;
+  /** Workspace-relative path ("" for the root). */
+  rel: string;
+  depth: number;
+  /** Ignore rules inherited from parent folders. */
+  ruleSets: readonly IgnoreRuleSet[];
+};
 
 /**
  * Recursively enumerate matching file paths under a workspace root.
@@ -143,18 +198,56 @@ export async function enumerateWorkspaceFiles(
       const entries = await readDir(directoryPath);
       return entries as WorkspaceListEntry[];
     });
+  const readTextFileFn = options.readTextFile ?? ((path: string) => readTextFile(path));
+  const respectIgnoreFiles = options.respectIgnoreFiles === true;
+  const collectedRuleSets: IgnoreRuleSet[] = [];
+
+  /** Rules of this folder's ignore files (and `.git/info/exclude` at the root). */
+  async function loadIgnoreRules(
+    directoryPath: string,
+    rel: string,
+    entries: readonly WorkspaceListEntry[],
+  ): Promise<IgnoreRuleSet | null> {
+    const sources: string[] = [];
+    if (rel === "" && entries.some((entry) => entry.isDirectory && entry.name === ".git")) {
+      sources.push(joinDirectoryPath(joinDirectoryPath(joinDirectoryPath(directoryPath, ".git"), "info"), "exclude"));
+    }
+    for (const name of IGNORE_FILE_NAMES) {
+      if (entries.some((entry) => entry.isFile && entry.name === name)) {
+        sources.push(joinDirectoryPath(directoryPath, name));
+      }
+    }
+    const rules: IgnoreRule[] = [];
+    for (const source of sources) {
+      try {
+        rules.push(...parseIgnoreFile(await readTextFileFn(source)));
+      } catch {
+        // Unreadable ignore file: nothing to apply.
+      }
+    }
+    return rules.length > 0 ? { base: rel, rules } : null;
+  }
 
   // Paths are joined synchronously: `@tauri-apps/api/path.join` is one IPC
   // round-trip per call, which made enumeration cost one hop per directory
   // entry on large trees (H27). `directoryPath` descends from a normalized
   // root, so plain string concatenation is equivalent.
-  async function visit(directoryPath: string, depth: number, pending: PendingDirectory[]): Promise<void> {
+  async function visit(current: PendingDirectory, pending: PendingDirectory[]): Promise<void> {
+    const { path: directoryPath, depth, rel } = current;
     let entries: WorkspaceListEntry[];
     try {
       entries = await readDirFn(directoryPath);
     } catch {
       partialErrors.push(directoryPath);
       return;
+    }
+    let ruleSets = current.ruleSets;
+    if (respectIgnoreFiles) {
+      const own = await loadIgnoreRules(directoryPath, rel, entries);
+      if (own) {
+        ruleSets = [...ruleSets, own];
+        collectedRuleSets.push(own);
+      }
     }
 
     for (const raw of entries) {
@@ -172,21 +265,40 @@ export async function enumerateWorkspaceFiles(
       if (skipSymlinks && entry.isSymlink) {
         continue;
       }
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory) {
-        if (options.showHidden ? (entryIsHidden(entry) || shouldSkipHeavyDirectoryName(entry.name)) : shouldSkipDirectoryEntry(entry)) {
+        const skip = options.includeDotEntries
+          ? entryIsHidden(entry) || isCatalogSkippedName(entry.name, true)
+          : options.showHidden
+            ? entryIsHidden(entry) || shouldSkipHeavyDirectoryName(entry.name)
+            : shouldSkipDirectoryEntry(entry);
+        if (skip || (respectIgnoreFiles && isIgnoredEntry(ruleSets, childRel, true))) {
           continue;
         }
         if (depth >= MAX_TRAVERSAL_DEPTH) {
           truncated = true;
           continue;
         }
-        pending.push({ path: joinDirectoryPath(directoryPath, entry.name), depth: depth + 1 });
+        pending.push({
+          path: joinDirectoryPath(directoryPath, entry.name),
+          rel: childRel,
+          depth: depth + 1,
+          ruleSets,
+        });
         continue;
       }
-      if (options.showHidden ? entryIsHidden(entry) : shouldSkipFileEntry(entry)) {
+      const skipFile = options.includeDotEntries
+        ? entryIsHidden(entry) || isCatalogSkippedName(entry.name, false)
+        : options.showHidden
+          ? entryIsHidden(entry)
+          : shouldSkipFileEntry(entry);
+      if (skipFile) {
         continue;
       }
       if (!entry.isFile) continue;
+      if (respectIgnoreFiles && isIgnoredEntry(ruleSets, childRel, false)) {
+        continue;
+      }
       const path = joinDirectoryPath(directoryPath, entry.name);
       if ((options.acceptsPath ?? isOpenableFilePath)(path)) {
         paths.push(path);
@@ -197,7 +309,7 @@ export async function enumerateWorkspaceFiles(
   // Each listing is one IPC round trip, so keep a few in flight instead of
   // walking strictly one directory at a time. Output order does not matter:
   // paths are sorted below.
-  const pending: PendingDirectory[] = [{ path: root, depth: 0 }];
+  const pending: PendingDirectory[] = [{ path: root, rel: "", depth: 0, ruleSets: [] }];
   await new Promise<void>((resolve) => {
     let active = 0;
     const pump = (): void => {
@@ -206,7 +318,7 @@ export async function enumerateWorkspaceFiles(
       while (!stopped && active < TRAVERSAL_CONCURRENCY && pending.length > 0) {
         const next = pending.pop()!;
         active += 1;
-        void visit(next.path, next.depth, pending).finally(() => {
+        void visit(next, pending).finally(() => {
           active -= 1;
           pump();
         });
@@ -225,7 +337,19 @@ export async function enumerateWorkspaceFiles(
     return { paths: [], partialErrors, cancelled: true };
   }
   paths.sort((a, b) => a.localeCompare(b));
-  return { paths, partialErrors, cancelled: false, truncated };
+  // Outermost folders first, matching how rules are applied during the walk.
+  collectedRuleSets.sort((a, b) => depthOf(a.base) - depthOf(b.base));
+  return {
+    paths,
+    partialErrors,
+    cancelled: false,
+    truncated,
+    ...(respectIgnoreFiles ? { ignoreRuleSets: collectedRuleSets } : {}),
+  };
+}
+
+function depthOf(rel: string): number {
+  return rel ? rel.split("/").length : 0;
 }
 
 /** Open-all-in-folder keeps the known-language allow-list. */
@@ -237,12 +361,18 @@ export function enumerateOpenableWorkspaceFiles(
 
 /**
  * Quick Open / Find in Project catalog: every file the app can open, not just
- * the languages it highlights. The allow-list used before hid `.java`, `.kt`,
- * `.swift`, `.c`/`.h`, `.scss`, `.vue`, `.ini`, `.csproj`, … from both, even
- * though the project tree opens them.
+ * the languages it highlights (the allow-list used before hid `.java`, `.kt`,
+ * `.swift`, `.c`/`.h`, `.scss`, `.vue`, `.ini`, `.csproj`, …). Dot files and
+ * folders such as `.github` are included; `.gitignore` / `.ignore` rules are
+ * honoured unless `respectIgnoreFiles` is false.
  */
 export function enumerateCatalogWorkspaceFiles(
   rootPath: string, options: EnumerateOpenableFilesOptions = {},
 ): Promise<EnumerateOpenableFilesResult> {
-  return enumerateWorkspaceFiles(rootPath, { ...options, acceptsPath: isCatalogFilePath });
+  return enumerateWorkspaceFiles(rootPath, {
+    ...options,
+    acceptsPath: isCatalogFilePath,
+    includeDotEntries: true,
+    respectIgnoreFiles: options.respectIgnoreFiles ?? true,
+  });
 }

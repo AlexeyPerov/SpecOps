@@ -2,9 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import {
   computeProjectSearchQueryError,
   createOverlayHostHandlers,
+  filterSearchPaths,
   type OverlayHostHandlersDeps,
 } from "./overlayHostHandlers";
 import { searchInProject, type ProjectSearchResult } from "../../services/projectSearch";
+import { enumerateCatalogWorkspaceFiles } from "../../services/workspaceTraversal";
+
+vi.mock("../../services/workspaceTraversal", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/workspaceTraversal")>();
+  return { ...actual, enumerateCatalogWorkspaceFiles: vi.fn() };
+});
 
 vi.mock("../../services/openActivePath", () => ({
   openActivePathInPane: vi.fn(async () => ({ kind: "opened" })),
@@ -481,5 +488,72 @@ describe("createOverlayHostHandlers.handleQuickOpenSelect", () => {
     );
     await handlers.handleQuickOpenSelect("/ws/a.ts");
     expect(goToLine).not.toHaveBeenCalled();
+  });
+});
+
+describe("project search file filters", () => {
+  const searchInProjectMock = vi.mocked(searchInProject);
+  const enumerateMock = vi.mocked(enumerateCatalogWorkspaceFiles);
+  const QUERY = { text: "foo", replacement: "", caseSensitive: false, wholeWord: false, regex: false };
+  const catalogRegistry = (paths: string[]) => () =>
+    ({
+      getActive: () => ({
+        getSnapshot: () => ({
+          status: "ready",
+          entries: paths.map((absolutePath) => ({ absolutePath })),
+          partialErrors: [],
+        }),
+      }),
+      ensureReady: vi.fn(),
+      waitForReady: vi.fn(async () => {}),
+    }) as never;
+  const EMPTY_OUTCOME = { ok: true as const, results: [], truncated: false, scannedFiles: 0, unreadableFiles: 0 };
+
+  it("filterSearchPaths applies include and exclude to workspace-relative paths", () => {
+    const paths = ["/ws/src/a.ts", "/ws/src/a.test.ts", "/ws/docs/b.md", "/ws/src/c.js"];
+    expect(filterSearchPaths(paths, "/ws", {})).toBeNull();
+    expect(filterSearchPaths(paths, "/ws", { include: "*.ts", exclude: "*.test.ts" })).toEqual(["/ws/src/a.ts"]);
+    expect(filterSearchPaths(paths, "/ws", { include: "./docs" })).toEqual(["/ws/docs/b.md"]);
+  });
+
+  it("scans only files that pass the include/exclude patterns", async () => {
+    searchInProjectMock.mockReset();
+    searchInProjectMock.mockResolvedValue(EMPTY_OUTCOME);
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({
+      getActiveWorkspaceRoot: () => "/ws",
+      getWorkspaceFileCatalogRegistry: catalogRegistry(["/ws/src/a.ts", "/ws/src/b.md", "/ws/vendor/c.ts"]),
+      setProjectSearchStatus,
+    }));
+    await handlers.runProjectSearch({ ...QUERY, include: "*.ts", exclude: "vendor" });
+    expect(searchInProjectMock.mock.calls[0]![2]!.files).toEqual(["/ws/src/a.ts"]);
+    expect(setProjectSearchStatus.mock.calls.at(-1)![0]).toContain("(filtered)");
+  });
+
+  it("reports when no file matches the patterns, without scanning", async () => {
+    searchInProjectMock.mockReset();
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({
+      getActiveWorkspaceRoot: () => "/ws",
+      getWorkspaceFileCatalogRegistry: catalogRegistry(["/ws/a.md"]),
+      setProjectSearchStatus,
+    }));
+    await handlers.runProjectSearch({ ...QUERY, include: "*.rs" });
+    expect(searchInProjectMock).not.toHaveBeenCalled();
+    expect(setProjectSearchStatus.mock.calls.at(-1)).toEqual(["No files match the include/exclude patterns."]);
+  });
+
+  it("lists the workspace without ignore files when the toggle is off", async () => {
+    searchInProjectMock.mockReset();
+    searchInProjectMock.mockResolvedValue(EMPTY_OUTCOME);
+    enumerateMock.mockReset();
+    enumerateMock.mockResolvedValue({ paths: ["/ws/Library/x.txt", "/ws/a.ts"], partialErrors: [], cancelled: false });
+    const handlers = createOverlayHostHandlers(makeDeps({
+      getActiveWorkspaceRoot: () => "/ws",
+      getWorkspaceFileCatalogRegistry: catalogRegistry(["/ws/a.ts"]),
+    }));
+    await handlers.runProjectSearch({ ...QUERY, useIgnoreFiles: false });
+    expect(enumerateMock).toHaveBeenCalledWith("/ws", expect.objectContaining({ respectIgnoreFiles: false }));
+    expect(searchInProjectMock.mock.calls[0]![2]!.files).toEqual(["/ws/Library/x.txt", "/ws/a.ts"]);
   });
 });

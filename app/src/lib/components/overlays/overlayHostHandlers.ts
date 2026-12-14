@@ -29,6 +29,7 @@ import {
 } from "../../services/projectSearch";
 import { replaceInProjectFile } from "../../services/projectFileOps";
 import { compileSearchGlobs } from "../../services/ignorePatterns";
+import type { searchWorkspaceNative } from "../../services/nativeWorkspaceSearch";
 import {
   enumerateCatalogWorkspaceFiles,
   relativePathFromRoot,
@@ -89,6 +90,11 @@ export interface OverlayHostHandlersDeps {
   setMarkdownViewMode: (mode: "edit" | "split" | "preview") => void;
   /** Open a path through the gated open pipeline (project-search result jump). */
   openAndActivatePath: (path: string) => Promise<unknown>;
+  /**
+   * Native (Rust) workspace search, when running in the desktop app. Absent:
+   * the JavaScript scan over the file catalog is used.
+   */
+  searchWorkspaceNative?: typeof searchWorkspaceNative;
 
   // --- Project search setters ---
   setProjectSearchResults: (results: ProjectSearchResult[]) => void;
@@ -163,6 +169,86 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     });
   }
 
+  /**
+   * Results stream in as files finish (completion order), re-sorted and
+   * published at most every PUBLISH_INTERVAL_MS so a broad query does not
+   * re-render the list per file. The first hit shows immediately.
+   */
+  function createResultStream(isCurrent: () => boolean) {
+    const streamed: ProjectSearchResult[] = [];
+    let matches = 0;
+    let scanned = 0;
+    let total: number | null = null;
+    let lastProgress = 0;
+    let publishTimer: ReturnType<typeof setTimeout> | undefined;
+    const label = () => {
+      const found = matches > 0
+        ? ` · ${matches} result${matches === 1 ? "" : "s"} in ${streamed.length} file${streamed.length === 1 ? "" : "s"}`
+        : "";
+      return `Searching… ${scanned}${total === null ? "" : `/${total}`} files${found}`;
+    };
+    const publish = () => {
+      publishTimer = undefined;
+      if (!isCurrent()) return;
+      deps.setProjectSearchResults([...streamed].sort(compareSearchResultPaths));
+      deps.setProjectSearchStatus(label());
+    };
+    return {
+      setTotal(value: number | null) {
+        total = value;
+      },
+      showStart() {
+        deps.setProjectSearchStatus(label());
+      },
+      progress(scannedFiles: number) {
+        scanned = scannedFiles;
+        if (scanned % 200 === 0 || Date.now() - lastProgress > 100) {
+          lastProgress = Date.now();
+          deps.setProjectSearchStatus(label());
+        }
+      },
+      add(result: ProjectSearchResult) {
+        if (!isCurrent()) return;
+        streamed.push(result);
+        matches += result.matches.length;
+        if (publishTimer === undefined) {
+          publishTimer = setTimeout(publish, streamed.length === 1 ? 0 : PUBLISH_INTERVAL_MS);
+        }
+      },
+      dispose() {
+        clearTimeout(publishTimer);
+        publishTimer = undefined;
+      },
+    };
+  }
+
+  function finalStatus(summary: {
+    results: readonly ProjectSearchResult[];
+    scannedFiles: number;
+    truncated?: boolean;
+    unreadableFiles: number;
+    skippedLarge?: number;
+    filtered: boolean;
+    unreadableFolders?: number;
+    elapsedMs?: number;
+  }): string {
+    const files = summary.results.length;
+    const matches = totalMatchCount(summary.results);
+    const filterSuffix = summary.filtered ? " (filtered)" : "";
+    const unreadableSuffix =
+      summary.unreadableFiles > 0 ? `, ${summary.unreadableFiles} unreadable` : "";
+    const largeSuffix = summary.skippedLarge ? `, ${summary.skippedLarge} over 4 MB skipped` : "";
+    const directorySuffix = summary.unreadableFolders
+      ? `, ${summary.unreadableFolders} folders unreadable` : "";
+    const timeSuffix = summary.elapsedMs !== undefined
+      ? ` · ${(summary.elapsedMs / 1000).toFixed(summary.elapsedMs < 10_000 ? 2 : 1)} s` : "";
+    return matches === 0
+      ? `No results in ${summary.scannedFiles} file${summary.scannedFiles === 1 ? "" : "s"}${filterSuffix}${unreadableSuffix}${largeSuffix}${directorySuffix}${timeSuffix}`
+      : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${filterSuffix}${
+          summary.truncated ? " (limit reached — refine the search to see all matches)" : ""
+        }${unreadableSuffix}${largeSuffix}${directorySuffix}${timeSuffix}`;
+  }
+
   async function runProjectSearch(state: ProjectSearchQueryState): Promise<void> {
     const generation = deps.bumpProjectSearchGeneration();
     deps.setProjectSearchRunning(false);
@@ -185,7 +271,35 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     const isCurrent = () => generation === deps.getProjectSearchGeneration()
       && root === deps.getActiveWorkspaceRoot();
     let catalogTimer: ReturnType<typeof setTimeout> | undefined;
+    const stream = createResultStream(isCurrent);
     try {
+      // Native engine first: it walks the workspace itself (no catalog wait)
+      // and searches in parallel. Patterns it cannot express fall through to
+      // the JavaScript scan below.
+      if (deps.searchWorkspaceNative) {
+        stream.showStart();
+        const native = await deps.searchWorkspaceNative(root, query, {
+          include: state.include,
+          exclude: state.exclude,
+          useIgnoreFiles: state.useIgnoreFiles,
+          isCancelled: () => !isCurrent(),
+          onFileResult: (result) => stream.add(result),
+          onProgress: (scannedFiles) => {
+            if (isCurrent()) stream.progress(scannedFiles);
+          },
+        });
+        stream.dispose();
+        if (!isCurrent()) return;
+        if (native.kind === "done") {
+          deps.setProjectSearchResults(native.results);
+          deps.setProjectSearchStatus(finalStatus({
+            ...native,
+            filtered: Boolean(compileSearchGlobs(state.include ?? "") || compileSearchGlobs(state.exclude ?? "")),
+          }));
+          return;
+        }
+      }
+
       const registry = deps.getWorkspaceFileCatalogRegistry();
       const catalog = registry.getActive();
       registry.ensureReady();
@@ -218,7 +332,6 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         unreadableFolders = listing.partialErrors.length;
       }
       const filtered = filterSearchPaths(paths ?? [], root, state);
-      const filtersActive = filtered !== null;
       if (filtered !== null) {
         paths = filtered;
         if (paths.length === 0) {
@@ -227,31 +340,9 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           return;
         }
       }
-      const directorySuffix = unreadableFolders
-        ? `, ${unreadableFolders} folders unreadable` : "";
-      const filterSuffix = filtersActive ? " (filtered)" : "";
-      const totalLabel = paths ? `/${paths.length}` : "";
+      stream.setTotal(paths ? paths.length : null);
+      stream.showStart();
       let scannedCount = 0;
-      let lastProgress = 0;
-      // Results stream in as files finish (completion order), re-sorted and
-      // published at most every PUBLISH_INTERVAL_MS so a broad query does not
-      // re-render the list per file. The first hit shows immediately.
-      const streamed: ProjectSearchResult[] = [];
-      let streamedMatches = 0;
-      let publishTimer: ReturnType<typeof setTimeout> | undefined;
-      const progressLabel = () => {
-        const found = streamedMatches > 0
-          ? ` · ${streamedMatches} result${streamedMatches === 1 ? "" : "s"} in ${streamed.length} file${streamed.length === 1 ? "" : "s"}`
-          : "";
-        return `Searching… ${scannedCount}${totalLabel} files${found}`;
-      };
-      const publish = () => {
-        publishTimer = undefined;
-        if (!isCurrent()) return;
-        deps.setProjectSearchResults([...streamed].sort(compareSearchResultPaths));
-        deps.setProjectSearchStatus(progressLabel());
-      };
-      deps.setProjectSearchStatus(`Searching… 0${totalLabel} files`);
       let outcome: Awaited<ReturnType<typeof searchInProject>>;
       try {
         outcome = await searchInProject(root, query, {
@@ -260,23 +351,13 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           onProgress: () => {
             if (!isCurrent()) return false;
             scannedCount += 1;
-            if (scannedCount % 200 === 0 || Date.now() - lastProgress > 100) {
-              lastProgress = Date.now();
-              deps.setProjectSearchStatus(progressLabel());
-            }
+            stream.progress(scannedCount);
             return isCurrent();
           },
-          onFileResult: (result) => {
-            if (!isCurrent()) return;
-            streamed.push(result);
-            streamedMatches += result.matches.length;
-            if (publishTimer === undefined) {
-              publishTimer = setTimeout(publish, streamed.length === 1 ? 0 : PUBLISH_INTERVAL_MS);
-            }
-          },
+          onFileResult: (result) => stream.add(result),
         });
       } finally {
-        clearTimeout(publishTimer);
+        stream.dispose();
       }
       if (!isCurrent()) {
         return;
@@ -286,25 +367,18 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         deps.setProjectSearchStatus(outcome.reason);
         return;
       }
-      const results = outcome.results;
-      deps.setProjectSearchResults(results);
-      const files = results.length;
-      const matches = totalMatchCount(results);
-      const unreadableSuffix =
-        outcome.unreadableFiles > 0 ? `, ${outcome.unreadableFiles} unreadable` : "";
-      const largeSuffix = outcome.skippedLarge ? `, ${outcome.skippedLarge} over 4 MB skipped` : "";
-      deps.setProjectSearchStatus(
-        matches === 0
-          ? `No results in ${outcome.scannedFiles} file${outcome.scannedFiles === 1 ? "" : "s"}${filterSuffix}${unreadableSuffix}${largeSuffix}${directorySuffix}`
-          : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${filterSuffix}${
-              outcome.truncated ? " (limit reached — refine the search to see all matches)" : ""
-            }${unreadableSuffix}${largeSuffix}${directorySuffix}`,
-      );
+      deps.setProjectSearchResults(outcome.results);
+      deps.setProjectSearchStatus(finalStatus({
+        ...outcome,
+        filtered: filtered !== null,
+        unreadableFolders,
+      }));
     } catch (error: unknown) {
       if (generation === deps.getProjectSearchGeneration()) {
         deps.setProjectSearchStatus(`Search failed: ${getErrorMessage(error)}`);
       }
     } finally {
+      stream.dispose();
       clearTimeout(catalogTimer);
       if (generation === deps.getProjectSearchGeneration()) {
         deps.setProjectSearchRunning(false);

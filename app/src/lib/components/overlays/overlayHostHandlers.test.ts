@@ -557,3 +557,66 @@ describe("project search file filters", () => {
     expect(searchInProjectMock.mock.calls[0]![2]!.files).toEqual(["/ws/Library/x.txt", "/ws/a.ts"]);
   });
 });
+
+describe("native workspace search", () => {
+  const QUERY = { text: "foo", replacement: "", caseSensitive: false, wholeWord: false, regex: false };
+  const match = { line: 1, column: 1, lineText: "foo", from: 0, to: 3, length: 3 };
+
+  it("uses the native engine, streaming results, and reports its timing", async () => {
+    const searchInProjectMock = vi.mocked(searchInProject);
+    searchInProjectMock.mockReset();
+    const published: string[][] = [];
+    const statuses: string[] = [];
+    const searchWorkspaceNative = vi.fn(async (_root: string, _query: unknown, options: {
+      onFileResult?: (result: ProjectSearchResult) => void; onProgress?: (n: number) => void; include?: string;
+    }) => {
+      options.onFileResult?.({ path: "/tmp/ws/b.ts", matches: [match] });
+      options.onProgress?.(10);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return {
+        kind: "done" as const,
+        results: [{ path: "/tmp/ws/b.ts", matches: [match] }],
+        scannedFiles: 10, skippedLarge: 0, skippedBinary: 0, unreadableFiles: 0,
+        truncated: false, cancelled: false, elapsedMs: 420,
+      };
+    });
+    const handlers = createOverlayHostHandlers(makeDeps({
+      searchWorkspaceNative: searchWorkspaceNative as never,
+      setProjectSearchResults: (results) => published.push(results.map((r) => r.path)),
+      setProjectSearchStatus: (status) => statuses.push(status),
+    }));
+    await handlers.runProjectSearch({ ...QUERY, include: "*.ts", useIgnoreFiles: false });
+    expect(searchWorkspaceNative).toHaveBeenCalledWith("/tmp/ws", expect.objectContaining({ text: "foo" }),
+      expect.objectContaining({ include: "*.ts", useIgnoreFiles: false }));
+    expect(searchInProjectMock).not.toHaveBeenCalled();
+    expect(published).toContainEqual(["/tmp/ws/b.ts"]);
+    expect(statuses).toContain("Searching… 10 files · 1 result in 1 file");
+    expect(statuses.at(-1)).toBe("1 result in 1 file (filtered) · 0.42 s");
+  });
+
+  it("falls back to the JavaScript scan for patterns the native engine cannot run", async () => {
+    const searchInProjectMock = vi.mocked(searchInProject);
+    searchInProjectMock.mockReset();
+    searchInProjectMock.mockResolvedValue({ ok: true, results: [], truncated: false, scannedFiles: 2, unreadableFiles: 0 });
+    const searchWorkspaceNative = vi.fn(async () => ({ kind: "unsupported" as const, reason: "lookbehind" }));
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({
+      searchWorkspaceNative: searchWorkspaceNative as never,
+      setProjectSearchStatus,
+    }));
+    await handlers.runProjectSearch({ ...QUERY, text: "(?<=a)b", regex: true });
+    expect(searchWorkspaceNative).toHaveBeenCalledOnce();
+    expect(searchInProjectMock).toHaveBeenCalledOnce();
+    expect(setProjectSearchStatus.mock.calls.at(-1)).toEqual(["No results in 2 files"]);
+  });
+
+  it("surfaces native failures in the status line", async () => {
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({
+      searchWorkspaceNative: (async () => { throw new Error("The workspace folder is not available."); }) as never,
+      setProjectSearchStatus,
+    }));
+    await handlers.runProjectSearch(QUERY);
+    expect(setProjectSearchStatus.mock.calls.at(-1)).toEqual(["Search failed: The workspace folder is not available."]);
+  });
+});

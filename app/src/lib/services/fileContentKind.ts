@@ -53,6 +53,13 @@ const BINARY_EXTENSIONS = new Set([
   "fbx", "blend", "3ds", "max", "glb", "sketch", "fig",
 ]);
 
+/** Lowercase extensions (no dot) never scanned for text: binary formats, images, PDF. */
+export const NON_TEXT_EXTENSIONS: readonly string[] = [
+  ...BINARY_EXTENSIONS,
+  ...IMAGE_EXTENSIONS.map((extension) => extension.slice(1)),
+  "pdf",
+];
+
 /** True when a path's extension marks it as non-text content (never scanned for text). */
 export function isKnownBinaryPath(path: string): boolean {
   if (isImageFilePath(path) || isPdfFilePath(path)) {

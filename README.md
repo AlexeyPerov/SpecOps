@@ -10,7 +10,8 @@ and **workspace sessions** for coding-agent runtimes (dev preview). Built with
 
 - **Editor** — syntax highlighting for Markdown and common code languages; optional **minimap**;
   multi-cursor, code folding, Markdown outline; find/replace with regex, whole-word,
-  and case matching in-file and across the project
+  and case matching in-file and across the project (native, `.gitignore`-aware
+  project search with include/exclude filters)
 - **Markdown** preview and edit
 - **[Tasks and Notes](specs/workspace-tools.md)** — one task book and Markdown note per workspace, plus global documents shared across windows;
   groups, named task lists, completion, ordering, moves, deletion undo, search/status filters and Markdown copying;

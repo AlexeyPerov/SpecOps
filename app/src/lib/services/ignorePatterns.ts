@@ -32,8 +32,12 @@ export interface IgnoreRuleSet {
   rules: readonly IgnoreRule[];
 }
 
+/**
+ * Escape a regex metacharacter. `/` is left alone: neither JavaScript's
+ * RegExp constructor nor the native engine needs it escaped.
+ */
 function escapeRegexChar(ch: string): string {
-  return /[.*+?^${}()|[\]\\/]/.test(ch) ? `\\${ch}` : ch;
+  return /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
 }
 
 /**
@@ -61,7 +65,7 @@ function translateCharClass(pattern: string, start: number): { source: string; e
       index += 2;
       continue;
     }
-    body += ch === "[" || ch === "/" ? `\\${ch}` : ch;
+    body += ch === "[" ? `\\${ch}` : ch;
     index += 1;
   }
   if (index >= pattern.length) {
@@ -279,12 +283,12 @@ export function splitGlobList(input: string): string[] {
 }
 
 /**
- * Compile a "files to include / exclude" field into a predicate over
- * workspace-relative paths, or null when the field is empty. A path matches
- * when it, or one of its parent folders, matches any pattern.
+ * Regex sources (no flags; match case-insensitively) for a "files to include
+ * / exclude" field. The syntax is shared by JavaScript and the native search
+ * engine, which applies the same "path or a parent folder" rule.
  */
-export function compileSearchGlobs(input: string): ((relPath: string) => boolean) | null {
-  const regexes: RegExp[] = [];
+export function compileSearchGlobSources(input: string): string[] {
+  const sources: string[] = [];
   for (let pattern of splitGlobList(input)) {
     pattern = pattern.replace(/\\/g, "/").replace(/\/+$/, "");
     let anchored = false;
@@ -300,12 +304,24 @@ export function compileSearchGlobs(input: string): ((relPath: string) => boolean
     }
     const body = globToRegexSource(pattern, true);
     const prefix = anchored || pattern.startsWith("**/") ? "" : "(?:.*/)?";
+    const source = `^${prefix}${body}$`;
     try {
-      regexes.push(new RegExp(`^${prefix}${body}$`, "i"));
+      void new RegExp(source, "i");
+      sources.push(source);
     } catch {
       // An unusable pattern matches nothing rather than breaking the search.
     }
   }
+  return sources;
+}
+
+/**
+ * Compile a "files to include / exclude" field into a predicate over
+ * workspace-relative paths, or null when the field is empty. A path matches
+ * when it, or one of its parent folders, matches any pattern.
+ */
+export function compileSearchGlobs(input: string): ((relPath: string) => boolean) | null {
+  const regexes = compileSearchGlobSources(input).map((source) => new RegExp(source, "i"));
   if (regexes.length === 0) {
     return null;
   }

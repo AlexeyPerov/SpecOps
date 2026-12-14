@@ -51,6 +51,10 @@
     ProjectSearchResultTarget,
   } from "./overlayHostTypes";
   import { relativePathFromRoot } from "../../services/workspaceTraversal";
+  import {
+    isNativeSearchAvailable,
+    searchWorkspaceNative,
+  } from "../../services/nativeWorkspaceSearch";
   import { escapeRegexForSearch } from "../../editor/searchQuery";
   import { onDestroy } from "svelte";
 
@@ -275,6 +279,7 @@
     getActiveDocumentMarkdownViewMode: () => activeDocumentMarkdownViewMode,
     setMarkdownViewMode: (mode) => setMarkdownViewMode(mode),
     openAndActivatePath: (path) => openAndActivatePath(path),
+    searchWorkspaceNative: isNativeSearchAvailable() ? searchWorkspaceNative : undefined,
     setProjectSearchResults: (results) => {
       projectSearchResults = results;
     },

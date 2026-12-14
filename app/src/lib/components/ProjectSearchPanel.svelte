@@ -186,11 +186,11 @@
   }
 
   function preview(match: ProjectSearchMatch) {
-    const start = match.column - 1;
+    const start = Math.max(0, match.column - 1 - (match.lineTextStart ?? 0));
     const left = Math.max(0, start - 60);
     const end = Math.min(match.lineText.length, start + match.length);
     return {
-      before: (left ? "…" : "") + match.lineText.slice(left, start),
+      before: (left || match.lineTextStart ? "…" : "") + match.lineText.slice(left, start),
       hit: match.lineText.slice(start, Math.min(end, start + 160)) || "▏",
       after: (end > start + 160 ? "…" : "") + match.lineText.slice(end, end + 100)
         + (match.lineText.length > end + 100 ? "…" : ""),

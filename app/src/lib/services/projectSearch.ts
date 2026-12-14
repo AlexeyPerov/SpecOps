@@ -79,8 +79,13 @@ export interface ProjectSearchMatch {
   line: number;
   /** 1-based column (character offset within the line). */
   column: number;
-  /** The full text of the line containing the match (trimmed of trailing newline). */
+  /** The text of the line containing the match (trimmed of trailing newline). */
   lineText: string;
+  /**
+   * UTF-16 offset of `lineText` within its line, when only a window of a very
+   * long line was kept (native search). Absent / 0: `lineText` is the whole line.
+   */
+  lineTextStart?: number;
   /** Character offset (0-based) of the match start within the whole document. */
   from: number;
   /** Character offset (0-based) of the match end within the whole document. */

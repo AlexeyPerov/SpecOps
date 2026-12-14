@@ -5,6 +5,7 @@ mod components;
 mod file_watcher;
 mod git;
 mod workspace_git_summary;
+mod workspace_search;
 mod git_askpass;
 mod handoff;
 mod session_fs;
@@ -95,6 +96,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(FileWatcherState::new())
         .manage(project_sizes::ProjectSizesState::default())
+        .manage(workspace_search::WorkspaceSearchState::default())
         .manage(AgentHostState::new())
         .setup(|app| {
             let component_manager =
@@ -132,6 +134,8 @@ pub fn run() {
             project_sizes::project_file_sizes,
             project_sizes::project_start_folder_size,
             project_sizes::project_cancel_folder_size,
+            workspace_search::workspace_search,
+            workspace_search::workspace_search_cancel,
             workspace_documents::workspace_document_read,
             workspace_documents::workspace_document_save,
             workspace_documents::workspace_documents_transfer,

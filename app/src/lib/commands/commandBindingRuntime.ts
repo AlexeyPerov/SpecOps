@@ -20,3 +20,21 @@ export function resetCommandBindingOverrides(): void {
 export function getKeyBindingsByPlatform(): Readonly<Record<string, AppCommandId>> {
   return keyBindingsByPlatform;
 }
+
+/**
+ * The app command bound to a keydown (defaults plus user overrides), or null.
+ * The window keymap and the editor's app-chord guard both resolve chords here,
+ * so they always agree on which chords belong to app commands.
+ */
+export function keymapCommandForEvent(event: KeyboardEvent): AppCommandId | null {
+  const token = [
+    event.metaKey ? "Meta" : event.ctrlKey ? "Ctrl" : "",
+    event.shiftKey ? "Shift" : "",
+    event.altKey ? "Alt" : "",
+    event.key.toLowerCase(),
+  ]
+    .filter(Boolean)
+    .join("+");
+
+  return keyBindingsByPlatform[token] ?? null;
+}

@@ -10,6 +10,12 @@
  * 2. `defaultKeymap` — movement, delete, select-all, add-cursor, etc.
  * 3. `historyKeymap` — Mod-z / Mod-y (and platform variants)
  *
+ * Ahead of every editor keymap, `appCommandChordGuard` takes any chord bound
+ * to an app command (defaults plus user overrides) away from CodeMirror, so
+ * the window keymap runs it once. Without it, chords both sides bind — undo /
+ * redo, indent / outdent (Mod-[ / Mod-]), move line (Alt-ArrowUp / Down), the
+ * fold chords and Ctrl-Space — ran twice per press. See `editorAppChords.ts`.
+ *
  * CodeMirror's `searchKeymap` is deliberately not installed. Every chord in it
  * belongs to an app command: Mod-f / Mod-g / F3 opened CodeMirror's own search
  * panel next to the app's find panel, Mod-Alt-g opened its go-to-line prompt,
@@ -48,6 +54,7 @@ import { snippetExtension } from "./editorSnippets";
 import { bookmarkLandmarksExtension, bookmarkStaticExtension } from "./editorBookmarks";
 import { createPlaintextSymbolDecorations } from "./plaintextDecorations";
 import { emptySelectionClipboardExtension } from "./editorClipboard";
+import { appCommandChordGuard } from "./editorAppChords";
 
 /** Named groups assembled into the editor state. */
 export type EditorExtensionGroupName =
@@ -314,6 +321,8 @@ export function buildNamedExtensionGroups(
         // Search state only (no keymap, so no CodeMirror search panel); the
         // app's find panel drives `RegExpCursor` directly.
         search(),
+        // Highest precedence: app-bound chords go to the window keymap only.
+        appCommandChordGuard(),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         compartments.lineWrap.of(wrapLinesExtension(wrapLines)),
         compartments.fontSize.of(zoomFontSizeExtension(zoomPercent)),

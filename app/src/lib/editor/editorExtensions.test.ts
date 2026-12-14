@@ -36,6 +36,9 @@ describe("editorExtensions", () => {
       }),
       parent: document.body,
     });
+    const reachedWindow: Event[] = [];
+    const onWindowKeydown = (event: Event) => reachedWindow.push(event);
+    window.addEventListener("keydown", onWindowKeydown);
     try {
       const chords: KeyboardEventInit[] = [
         { key: "f", ctrlKey: true },
@@ -53,14 +56,16 @@ describe("editorExtensions", () => {
       for (const init of chords) {
         const event = new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true });
         view.contentDOM.dispatchEvent(event);
-        // Unhandled: the window keymap runs the app command exactly once.
-        expect(event.defaultPrevented, JSON.stringify(init)).toBe(false);
+        // The editor acts on none of them and the event still reaches the
+        // window keymap, which runs the app command (see editorAppChords.test).
+        expect(reachedWindow.at(-1), JSON.stringify(init)).toBe(event);
       }
       expect(view.dom.querySelector(".cm-search")).toBeNull();
       expect(view.dom.querySelector(".cm-panels")).toBeNull();
       expect(view.state.selection.ranges).toHaveLength(1);
       expect(view.state.selection.main.empty).toBe(true);
     } finally {
+      window.removeEventListener("keydown", onWindowKeydown);
       view.destroy();
     }
   });

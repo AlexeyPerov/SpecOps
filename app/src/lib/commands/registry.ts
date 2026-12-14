@@ -6,7 +6,6 @@ import { appState } from "../state/appState";
 import { getActiveDocuments, getActiveSession } from "../state/appState/contextHelpers";
 import { logDiagnostic } from "../services/logging";
 import { sanitizeErrorDetails, serializeUnknownError, summarizeError } from "./commandErrors";
-import { getKeyBindingsByPlatform } from "./commandBindingRuntime";
 import {
   buildCommandAvailabilitySnapshot,
   resolveCommandAvailability,
@@ -25,7 +24,11 @@ function getSnapshot() {
 
 export { expandPlatformKeymaps } from "./commandBindings";
 export { commandDefinitions } from "./definitions";
-export { resetCommandBindingOverrides, setCommandBindingOverrides } from "./commandBindingRuntime";
+export {
+  keymapCommandForEvent,
+  resetCommandBindingOverrides,
+  setCommandBindingOverrides,
+} from "./commandBindingRuntime";
 
 const handlers: CommandHandlerMap = {
   ...appHandlers,
@@ -135,19 +138,6 @@ export const EDITOR_GLOBAL_COMMANDS: ReadonlySet<AppCommandId> = new Set([
 
 export function isEditorGlobalCommand(commandId: AppCommandId): boolean {
   return EDITOR_GLOBAL_COMMANDS.has(commandId);
-}
-
-export function keymapCommandForEvent(event: KeyboardEvent): AppCommandId | null {
-  const token = [
-    event.metaKey ? "Meta" : event.ctrlKey ? "Ctrl" : "",
-    event.shiftKey ? "Shift" : "",
-    event.altKey ? "Alt" : "",
-    event.key.length === 1 ? event.key.toLowerCase() : event.key.toLowerCase(),
-  ]
-    .filter(Boolean)
-    .join("+");
-
-  return getKeyBindingsByPlatform()[token] ?? null;
 }
 
 export function getActiveDocumentContent(): string {

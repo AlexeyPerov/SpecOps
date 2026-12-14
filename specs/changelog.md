@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 23:02 MSK — Search honours .gitignore; include/exclude filters and Find in Folder
+
+- Quick Open and Find in Project now skip files and folders matched by `.gitignore` / `.ignore` files at any depth and by the root `.git/info/exclude`: comments, negation, folder-only and anchored patterns, `*`, `?`, `[…]` and `**`, with deeper files and later lines taking precedence. Ignored folders are not listed at all, so generated trees (for example a Unity `Library/`) no longer flood the catalog or slow the scan. Files created later inside ignored folders stay out, and editing an ignore file rebuilds the catalog.
+- Dot files and folders such as `.github`, `.vscode` or `.env.example` are now listed and searched. VCS folders (`.git`, `.svn`, `.hg`, …), IDE state (`.idea`, `.vs`), common tool caches (`.svelte-kit`, `.next`, `.gradle`, `.pytest_cache`, …), `.DS_Store` and the existing dependency/build folders stay excluded. Replace All accepts the same files Find in Project lists (it used to refuse anything under a dot folder).
+- Find in Project has "Files to include" and "Files to exclude" fields (the "…" button; it stays highlighted while a filter is on). They take comma-separated globs with `*`, `**`, `?`, `[…]` and `{a,b}`. A bare pattern matches at any depth, `./path` is relative to the workspace root, and a folder pattern covers everything inside it. A ".gitignore" toggle searches ignored files too, listing the workspace again for that search only. Edits re-run the search after a typing pause; the status line notes "(filtered)", and says so when no file matches the patterns.
+- The project tree context menu has "Find in Folder…" for folders and the workspace background. It opens Find in Project limited to that folder.
+- Validation: new tests cover ignore-file and glob matching, traversal with nested/negated ignore files and dot entries, watcher creates under ignored folders, ignore-file edits, path filtering, the toggle's separate listing, the panel's filter rows and the context menu item. All 354 frontend test files / 3565 tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-12-14 22:33 MSK — Search fixes: in-file find, Find in Project and Quick Open
 
 **Find in file**

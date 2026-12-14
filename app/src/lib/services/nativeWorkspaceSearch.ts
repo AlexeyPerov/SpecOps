@@ -99,7 +99,12 @@ export function isNativeSearchAvailable(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-let nextSearchId = 1;
+let nextJobId = 1;
+
+/** Ids shared by native searches and listings (one cancellation table). */
+export function nextNativeJobId(): number {
+  return nextJobId++;
+}
 const CANCEL_POLL_MS = 50;
 /** How long to wait for result messages still in flight after the command returns. */
 const DRAIN_TIMEOUT_MS = 2_000;
@@ -147,7 +152,7 @@ export async function searchWorkspaceNative(
     maxMatches: MAX_SEARCH_TOTAL_MATCHES,
   };
 
-  const searchId = nextSearchId++;
+  const searchId = nextNativeJobId();
   const results: ProjectSearchResult[] = [];
   let receivedMatches = 0;
   let caughtUp: (() => void) | null = null;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWorkspaceDirectoryCache } from "./workspaceDirectoryCache";
+import { createCachedWorkspaceTraversal, createWorkspaceDirectoryCache } from "./workspaceDirectoryCache";
 import type { DirEntry } from "@tauri-apps/plugin-fs";
 
 describe("createWorkspaceDirectoryCache", () => {
@@ -144,4 +144,15 @@ describe("createWorkspaceDirectoryCache", () => {
     expect(cache.size()).toBe(0); expect(readDirFn).toHaveBeenCalledTimes(1);
   });
 
+});
+
+describe("createCachedWorkspaceTraversal", () => {
+  it("builds the catalog with the native listing when one is provided", async () => {
+    const cache = createWorkspaceDirectoryCache({ readDirFn: vi.fn(async () => []) });
+    const listCatalogFilesNative = vi.fn(async () => ({ paths: ["/ws/a.ts"], partialErrors: [], cancelled: false }));
+    const traversal = createCachedWorkspaceTraversal({ cache, listCatalogFilesNative });
+    const isCancelled = () => false;
+    await expect(traversal.enumerate("/ws", { isCancelled })).resolves.toMatchObject({ paths: ["/ws/a.ts"] });
+    expect(listCatalogFilesNative).toHaveBeenCalledWith("/ws", { isCancelled });
+  });
 });

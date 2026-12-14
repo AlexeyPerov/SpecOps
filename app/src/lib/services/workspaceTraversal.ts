@@ -165,7 +165,7 @@ export interface EnumerateOpenableFilesResult {
  * a partial catalog, not an unbounded walk.
  */
 const MAX_TRAVERSAL_DEPTH = 64;
-const MAX_TRAVERSAL_ENTRIES = 100_000;
+export const MAX_TRAVERSAL_ENTRIES = 100_000;
 /** Directory listings in flight at once during enumeration. */
 const TRAVERSAL_CONCURRENCY = 8;
 

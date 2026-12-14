@@ -95,6 +95,11 @@ export interface OverlayHostHandlersDeps {
    * the JavaScript scan over the file catalog is used.
    */
   searchWorkspaceNative?: typeof searchWorkspaceNative;
+  /** Workspace file listing for searches that include ignored files (default: JavaScript walk). */
+  listCatalogFiles?: (
+    root: string,
+    options: { respectIgnoreFiles: boolean; isCancelled: () => boolean },
+  ) => Promise<{ paths: string[]; partialErrors: string[] }>;
 
   // --- Project search setters ---
   setProjectSearchResults: (results: ProjectSearchResult[]) => void;
@@ -323,7 +328,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         // The catalog leaves ignored files out; list the workspace again
         // without ignore files for this search only.
         deps.setProjectSearchStatus("Listing files, including ignored ones…");
-        const listing = await enumerateCatalogWorkspaceFiles(root, {
+        const listing = await (deps.listCatalogFiles ?? enumerateCatalogWorkspaceFiles)(root, {
           respectIgnoreFiles: false,
           isCancelled: () => !isCurrent(),
         });

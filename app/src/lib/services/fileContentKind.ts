@@ -53,6 +53,9 @@ const BINARY_EXTENSIONS = new Set([
   "fbx", "blend", "3ds", "max", "glb", "sketch", "fig",
 ]);
 
+/** Lowercase extensions (no dot) left out of the file catalog: binary formats without a preview. */
+export const CATALOG_EXCLUDED_EXTENSIONS: readonly string[] = [...BINARY_EXTENSIONS];
+
 /** Lowercase extensions (no dot) never scanned for text: binary formats, images, PDF. */
 export const NON_TEXT_EXTENSIONS: readonly string[] = [
   ...BINARY_EXTENSIONS,

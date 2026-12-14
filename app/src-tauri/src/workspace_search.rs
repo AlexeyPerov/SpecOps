@@ -26,6 +26,8 @@ const LINE_WINDOW_AFTER_BYTES: usize = 400;
 /// How often batched results and progress are pushed to the WebView.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_THREADS: usize = 8;
+/// Same depth cap as the JavaScript traversal (symlink loops are not followed anyway).
+const MAX_DEPTH: usize = 64;
 
 #[derive(Default, Clone)]
 pub struct WorkspaceSearchState(Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>);
@@ -115,16 +117,69 @@ impl SearchError {
     }
 }
 
-/// Compiled request: everything the worker threads share.
-struct Plan {
+/// Which files and folders a walk visits; shared by search and listing.
+struct EntryPolicy {
     root: PathBuf,
-    matcher: Regex,
-    whole_word: bool,
-    include: Option<RegexSet>,
-    exclude: Option<RegexSet>,
     use_ignore_files: bool,
     skip_names: HashSet<String>,
     skip_dir_names: HashSet<String>,
+    /// Folders matching these are not descended (search "files to exclude").
+    exclude: Option<RegexSet>,
+}
+
+impl EntryPolicy {
+    fn allows(&self, entry: &ignore::DirEntry) -> bool {
+        if entry.depth() == 0 {
+            return true;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if self.skip_names.contains(&name) {
+            return false;
+        }
+        if !entry.file_type().is_some_and(|t| t.is_dir()) {
+            return true;
+        }
+        if self.skip_dir_names.contains(&name) {
+            return false;
+        }
+        match (&self.exclude, relative_path(&self.root, entry.path())) {
+            (Some(exclude), Some(rel)) => !exclude.is_match(&rel),
+            _ => true,
+        }
+    }
+}
+
+/// A parallel walk honouring `.gitignore` / `.ignore` / `.git/info/exclude`
+/// (and ignore files above the root, as git does) when `use_ignore_files`.
+fn build_walker(policy: Arc<EntryPolicy>) -> ignore::WalkParallel {
+    let use_ignore = policy.use_ignore_files;
+    let mut builder = WalkBuilder::new(&policy.root);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .max_depth(Some(MAX_DEPTH))
+        .parents(use_ignore)
+        .ignore(use_ignore)
+        .git_ignore(use_ignore)
+        .git_exclude(use_ignore)
+        .git_global(false)
+        .require_git(false)
+        .threads(
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(MAX_THREADS),
+        )
+        .filter_entry(move |entry| policy.allows(entry));
+    builder.build_parallel()
+}
+
+/// Compiled request: everything the worker threads share.
+struct Plan {
+    entries: Arc<EntryPolicy>,
+    matcher: Regex,
+    whole_word: bool,
+    include: Option<RegexSet>,
     skip_extensions: HashSet<String>,
     max_file_bytes: u64,
     max_matches: usize,
@@ -165,14 +220,16 @@ fn compile_plan(request: SearchRequest) -> Result<Plan, SearchError> {
         .build()
         .map_err(|e| SearchError::new("invalidPattern", e.to_string()))?;
     Ok(Plan {
-        root,
+        entries: Arc::new(EntryPolicy {
+            root,
+            use_ignore_files: request.use_ignore_files,
+            skip_names: lower_set(request.skip_names),
+            skip_dir_names: lower_set(request.skip_dir_names),
+            exclude: compile_path_set(&request.exclude)?,
+        }),
         matcher,
         whole_word: request.whole_word,
         include: compile_path_set(&request.include)?,
-        exclude: compile_path_set(&request.exclude)?,
-        use_ignore_files: request.use_ignore_files,
-        skip_names: lower_set(request.skip_names),
-        skip_dir_names: lower_set(request.skip_dir_names),
         skip_extensions: lower_set(request.skip_extensions),
         max_file_bytes: request.max_file_bytes,
         max_matches: request.max_matches.max(1),
@@ -365,7 +422,7 @@ fn search_file(plan: &Plan, counters: &Counters, path: &Path, rel: &str) -> File
             return FileOutcome::Skipped;
         }
     }
-    if let Some(exclude) = &plan.exclude {
+    if let Some(exclude) = &plan.entries.exclude {
         if matches_path_or_parent(exclude, rel) {
             return FileOutcome::Skipped;
         }
@@ -439,47 +496,7 @@ fn run_search(
     let counters = Arc::new(Counters::default());
     let (sender, receiver) = mpsc::channel::<FileResult>();
 
-    let mut builder = WalkBuilder::new(&plan.root);
-    builder
-        .hidden(false)
-        .follow_links(false)
-        .parents(plan.use_ignore_files)
-        .ignore(plan.use_ignore_files)
-        .git_ignore(plan.use_ignore_files)
-        .git_exclude(plan.use_ignore_files)
-        .git_global(false)
-        .require_git(false)
-        .threads(
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-                .min(MAX_THREADS),
-        );
-    {
-        let plan = plan.clone();
-        builder.filter_entry(move |entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if plan.skip_names.contains(&name) {
-                return false;
-            }
-            let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-            if !is_dir {
-                return true;
-            }
-            if plan.skip_dir_names.contains(&name) {
-                return false;
-            }
-            // Prune excluded folders before walking them.
-            match (&plan.exclude, relative_path(&plan.root, entry.path())) {
-                (Some(exclude), Some(rel)) => !exclude.is_match(&rel),
-                _ => true,
-            }
-        });
-    }
-    let walker = builder.build_parallel();
+    let walker = build_walker(plan.entries.clone());
 
     std::thread::scope(|scope| {
         let counters_for_publisher = counters.clone();
@@ -529,7 +546,7 @@ fn run_search(
                 if !entry.file_type().is_some_and(|t| t.is_file()) {
                     return WalkState::Continue;
                 }
-                let Some(rel) = relative_path(&plan.root, entry.path()) else {
+                let Some(rel) = relative_path(&plan.entries.root, entry.path()) else {
                     return WalkState::Continue;
                 };
                 if let FileOutcome::Scanned(Some(result)) =
@@ -558,6 +575,199 @@ fn run_search(
         cancelled: cancelled.load(Ordering::Relaxed),
         elapsed_ms: started.elapsed().as_millis() as u64,
     }
+}
+
+// ---------------------------------------------------------------------------
+// File listing for the Quick Open / Find in Project catalog
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListRequest {
+    root: String,
+    use_ignore_files: bool,
+    #[serde(default)]
+    skip_names: Vec<String>,
+    #[serde(default)]
+    skip_dir_names: Vec<String>,
+    /// Lowercase extensions (no dot) left out of the listing.
+    #[serde(default)]
+    skip_extensions: Vec<String>,
+    max_entries: usize,
+}
+
+/// An ignore file met during the walk, so the front end can apply the same
+/// rules to files created later (watcher events).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoreFile {
+    /// Workspace-relative folder the rules apply to ("" for the root).
+    base: String,
+    /// `exclude` (`.git/info/exclude`), `.gitignore` or `.ignore`.
+    name: String,
+    content: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListResult {
+    paths: Vec<String>,
+    /// Folders that could not be read.
+    partial_errors: Vec<String>,
+    ignore_files: Vec<IgnoreFile>,
+    truncated: bool,
+    cancelled: bool,
+    elapsed_ms: u64,
+}
+
+const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".ignore"];
+const MAX_IGNORE_FILE_BYTES: u64 = 1024 * 1024;
+
+enum ListItem {
+    Path(String),
+    Error(String),
+    Ignore(IgnoreFile),
+}
+
+/// Unreadable-folder errors carry the folder path; other walk errors (bad
+/// ignore-file lines and the like) are not folder failures.
+fn error_folder(error: &ignore::Error) -> Option<PathBuf> {
+    match error {
+        ignore::Error::WithPath { path, err } if matches!(**err, ignore::Error::Io(_)) => {
+            Some(path.clone())
+        }
+        ignore::Error::WithDepth { err, .. } => error_folder(err),
+        _ => None,
+    }
+}
+
+fn read_ignore_file(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IGNORE_FILE_BYTES {
+        return None;
+    }
+    fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn run_listing(request: ListRequest, cancelled: &AtomicBool) -> Result<ListResult, SearchError> {
+    let started = Instant::now();
+    let root = PathBuf::from(&request.root);
+    if !root.is_absolute() || !root.is_dir() {
+        return Err(SearchError::new("invalidRoot", "The workspace folder is not available."));
+    }
+    let use_ignore = request.use_ignore_files;
+    let policy = Arc::new(EntryPolicy {
+        root: root.clone(),
+        use_ignore_files: use_ignore,
+        skip_names: lower_set(request.skip_names),
+        skip_dir_names: lower_set(request.skip_dir_names),
+        exclude: None,
+    });
+    let skip_extensions = Arc::new(lower_set(request.skip_extensions));
+    let max_entries = request.max_entries.max(1);
+    let count = Arc::new(AtomicUsize::new(0));
+    let truncated = Arc::new(AtomicBool::new(false));
+    let (sender, receiver) = mpsc::channel::<ListItem>();
+
+    let mut result = ListResult::default();
+    if use_ignore {
+        if let Some(content) = read_ignore_file(&root.join(".git").join("info").join("exclude")) {
+            result.ignore_files.push(IgnoreFile {
+                base: String::new(),
+                name: "exclude".into(),
+                content,
+            });
+        }
+    }
+
+    build_walker(policy.clone()).run(|| {
+        let policy = policy.clone();
+        let skip_extensions = skip_extensions.clone();
+        let count = count.clone();
+        let truncated = truncated.clone();
+        let sender = sender.clone();
+        Box::new(move |entry| {
+            if cancelled.load(Ordering::Relaxed) || truncated.load(Ordering::Relaxed) {
+                return WalkState::Quit;
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    if let Some(folder) = error_folder(&error) {
+                        let _ = sender.send(ListItem::Error(folder.to_string_lossy().into_owned()));
+                    }
+                    return WalkState::Continue;
+                }
+            };
+            if !entry.file_type().is_some_and(|t| t.is_file()) {
+                return WalkState::Continue;
+            }
+            let name = entry.file_name().to_string_lossy();
+            if extension_of(&name).is_some_and(|ext| skip_extensions.contains(&ext)) {
+                return WalkState::Continue;
+            }
+            if use_ignore && IGNORE_FILE_NAMES.contains(&name.as_ref()) {
+                if let (Some(content), Some(rel)) = (
+                    read_ignore_file(entry.path()),
+                    relative_path(&policy.root, entry.path()),
+                ) {
+                    let base = rel.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
+                    let _ = sender.send(ListItem::Ignore(IgnoreFile {
+                        base,
+                        name: name.to_string(),
+                        content,
+                    }));
+                }
+            }
+            if count.fetch_add(1, Ordering::Relaxed) >= max_entries {
+                truncated.store(true, Ordering::Relaxed);
+                return WalkState::Quit;
+            }
+            if sender
+                .send(ListItem::Path(entry.path().to_string_lossy().into_owned()))
+                .is_err()
+            {
+                return WalkState::Quit;
+            }
+            WalkState::Continue
+        })
+    });
+    drop(sender);
+    for item in receiver {
+        match item {
+            ListItem::Path(path) => result.paths.push(path),
+            ListItem::Error(path) => result.partial_errors.push(path),
+            ListItem::Ignore(file) => result.ignore_files.push(file),
+        }
+    }
+    result.truncated = truncated.load(Ordering::Relaxed);
+    result.cancelled = cancelled.load(Ordering::Relaxed);
+    result.elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn workspace_list_files(
+    state: State<'_, WorkspaceSearchState>,
+    job_id: u64,
+    request: ListRequest,
+) -> Result<ListResult, SearchError> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        state
+            .0
+            .lock()
+            .map_err(|e| SearchError::new("failed", e.to_string()))?
+            .insert(job_id, cancelled.clone());
+        let result = run_listing(request, &cancelled);
+        if let Ok(mut jobs) = state.0.lock() {
+            jobs.remove(&job_id);
+        }
+        result
+    })
+    .await
+    .map_err(|e| SearchError::new("failed", e.to_string()))?
 }
 
 #[tauri::command]
@@ -871,6 +1081,131 @@ mod tests {
             serde_json::to_value(SearchError::new("invalidPattern", "bad")).unwrap(),
             serde_json::json!({ "kind": "invalidPattern", "message": "bad" })
         );
+    }
+
+    fn list_request(root: &Path) -> ListRequest {
+        ListRequest {
+            root: root.to_string_lossy().into_owned(),
+            use_ignore_files: true,
+            skip_names: vec![".git".into(), ".ds_store".into()],
+            skip_dir_names: vec!["node_modules".into()],
+            skip_extensions: vec!["zip".into()],
+            max_entries: 100_000,
+        }
+    }
+
+    #[test]
+    fn lists_catalog_files_with_ignore_files_for_later_checks() {
+        let temp = Temp::new();
+        temp.write(".gitignore", "Library/\n*.log\n");
+        temp.write(".git/info/exclude", "secret.txt\n");
+        temp.write(".git/config", "x");
+        temp.write(".github/workflows/ci.yml", "x");
+        temp.write("Assets/Player.cs", "x");
+        temp.write("Assets/logo.png", "x");
+        temp.write("Assets/pack.zip", "x");
+        temp.write("Library/cache.txt", "x");
+        temp.write("debug.log", "x");
+        temp.write("secret.txt", "x");
+        temp.write("pkg/.ignore", "out/\n");
+        temp.write("pkg/out/x.ts", "x");
+        temp.write("node_modules/a/index.js", "x");
+        temp.write(".DS_Store", "x");
+        let result = run_listing(list_request(&temp.0), &AtomicBool::new(false)).unwrap();
+        let mut paths: Vec<String> = result
+            .paths
+            .iter()
+            .map(|p| relative_path(&temp.0, Path::new(p)).unwrap())
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                ".github/workflows/ci.yml",
+                ".gitignore",
+                "Assets/Player.cs",
+                "Assets/logo.png",
+                "pkg/.ignore",
+            ]
+        );
+        let mut ignore: Vec<(String, String)> = result
+            .ignore_files
+            .iter()
+            .map(|f| (f.base.clone(), f.name.clone()))
+            .collect();
+        ignore.sort();
+        assert_eq!(
+            ignore,
+            vec![
+                (String::new(), ".gitignore".to_string()),
+                (String::new(), "exclude".to_string()),
+                ("pkg".to_string(), ".ignore".to_string()),
+            ]
+        );
+        assert!(!result.truncated);
+
+        let mut all = list_request(&temp.0);
+        all.use_ignore_files = false;
+        let result = run_listing(all, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result.paths.len(), 9);
+        assert!(result.ignore_files.is_empty());
+    }
+
+    #[test]
+    fn listing_stops_at_the_entry_cap_and_on_cancel() {
+        let temp = Temp::new();
+        for n in 0..20 {
+            temp.write(&format!("f{n}.txt"), "x");
+        }
+        let mut req = list_request(&temp.0);
+        req.max_entries = 5;
+        let result = run_listing(req, &AtomicBool::new(false)).unwrap();
+        assert!(result.truncated);
+        assert!(result.paths.len() <= 5);
+        let cancelled = run_listing(list_request(&temp.0), &AtomicBool::new(true)).unwrap();
+        assert!(cancelled.cancelled);
+        assert!(cancelled.paths.is_empty());
+        assert_eq!(
+            run_listing(ListRequest { root: "relative".into(), ..list_request(&temp.0) }, &AtomicBool::new(false))
+                .err()
+                .map(|e| e.kind),
+            Some("invalidRoot")
+        );
+    }
+
+    #[test]
+    fn serializes_listing_results() {
+        let value = serde_json::to_value(ListResult {
+            paths: vec!["/ws/a.ts".into()],
+            partial_errors: vec!["/ws/locked".into()],
+            ignore_files: vec![IgnoreFile { base: String::new(), name: ".gitignore".into(), content: "x".into() }],
+            ..ListResult::default()
+        })
+        .unwrap();
+        assert_eq!(value["paths"][0], "/ws/a.ts");
+        assert_eq!(value["partialErrors"][0], "/ws/locked");
+        assert_eq!(value["ignoreFiles"][0]["name"], ".gitignore");
+        for key in ["truncated", "cancelled", "elapsedMs"] {
+            assert!(value.get(key).is_some(), "{key}");
+        }
+    }
+
+    /// `SEARCH_BENCH_ROOT=/path cargo test --release --lib bench_listing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_listing() {
+        let root = std::env::var("SEARCH_BENCH_ROOT").expect("SEARCH_BENCH_ROOT");
+        let mut req = list_request(Path::new(&root));
+        req.skip_names = vec![".git".into(), ".svelte-kit".into(), ".idea".into(), ".vs".into()];
+        req.skip_dir_names = vec!["node_modules".into(), "target".into(), "dist".into(), "build".into()];
+        for _ in 0..3 {
+            let result = run_listing(
+                ListRequest { root: req.root.clone(), skip_names: req.skip_names.clone(), skip_dir_names: req.skip_dir_names.clone(), skip_extensions: req.skip_extensions.clone(), ..list_request(Path::new(&root)) },
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            println!("{} files, {} ignore files, {} ms", result.paths.len(), result.ignore_files.len(), result.elapsed_ms);
+        }
     }
 
     #[test]

@@ -136,6 +136,7 @@ pub fn run() {
             project_sizes::project_cancel_folder_size,
             workspace_search::workspace_search,
             workspace_search::workspace_search_cancel,
+            workspace_search::workspace_list_files,
             workspace_documents::workspace_document_read,
             workspace_documents::workspace_document_save,
             workspace_documents::workspace_documents_transfer,

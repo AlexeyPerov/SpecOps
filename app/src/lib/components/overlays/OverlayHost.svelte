@@ -55,6 +55,7 @@
     isNativeSearchAvailable,
     searchWorkspaceNative,
   } from "../../services/nativeWorkspaceSearch";
+  import { listWorkspaceFilesNative } from "../../services/nativeWorkspaceListing";
   import { escapeRegexForSearch } from "../../editor/searchQuery";
   import { onDestroy } from "svelte";
 
@@ -280,6 +281,7 @@
     setMarkdownViewMode: (mode) => setMarkdownViewMode(mode),
     openAndActivatePath: (path) => openAndActivatePath(path),
     searchWorkspaceNative: isNativeSearchAvailable() ? searchWorkspaceNative : undefined,
+    listCatalogFiles: isNativeSearchAvailable() ? listWorkspaceFilesNative : undefined,
     setProjectSearchResults: (results) => {
       projectSearchResults = results;
     },

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 23:33 MSK — Native file listing for Quick Open
+
+- The Quick Open / Find in Project file catalog is built by one backend walk (`workspace_list_files`, the same parallel `.gitignore`-aware walker as native search) instead of one directory-listing round trip per folder. It keeps the catalog rules: dot files except the skipped names, heavy folders, binary formats without a preview, ignore files, the 100,000-entry and depth-64 caps and unreadable folders reported as partial errors. It can be cancelled when the workspace changes.
+- The ignore files met during the walk (`.gitignore`, `.ignore`, `.git/info/exclude`) are returned with the listing. The catalog still applies their rules to files created later, as before.
+- With the ".gitignore" toggle off, a search that falls back to the JavaScript engine also uses the native listing.
+- Measured (release build): this repository, 1,774 files, 5 ms. A Unity project with about 99,000 files on disk: 17,761 catalog files, 24–43 ms. The JavaScript walk is still used in tests and outside the desktop app.
+- Validation: 3 new Rust tests (listing policy and ignore files, entry cap/cancel/invalid root, JSON shape) and TypeScript tests for the wrapper (request policy, sorting, rule-set order, ignore-files off, cancellation, errors) and catalog wiring. All 359 frontend test files / 3,610 tests and 15 search-module Rust tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-12-14 23:15 MSK — Native Find in Project engine
 
 - Find in Project now runs in the Rust backend: the `ignore` crate's parallel, `.gitignore`-aware directory walk (the walker ripgrep uses) and the `regex` engine. It no longer waits for the file catalog or reads each file through a separate WebView→backend round trip. Results and scanned-file progress stream over an IPC channel every 100 ms; the final status line shows the elapsed time. A new search or closing the panel cancels the backend walk.

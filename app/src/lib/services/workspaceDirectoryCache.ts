@@ -159,12 +159,22 @@ export interface CachedWorkspaceTraversal {
 
 export function createCachedWorkspaceTraversal(deps: {
   cache: WorkspaceDirectoryCache;
+  /**
+   * Native catalog listing (desktop app). When set, the file catalog is built
+   * by one backend walk instead of a directory-listing round trip per folder.
+   */
+  listCatalogFilesNative?: (
+    rootPath: string,
+    options: { isCancelled: () => boolean },
+  ) => Promise<EnumerateOpenableFilesResult>;
 }): CachedWorkspaceTraversal {
   const readDir = (path: string) => deps.cache.readDir(path);
   return {
     readDir,
     enumerate: (rootPath, options) =>
-      enumerateCatalogWorkspaceFiles(rootPath, { ...options, readDir }),
+      deps.listCatalogFilesNative
+        ? deps.listCatalogFilesNative(rootPath, options)
+        : enumerateCatalogWorkspaceFiles(rootPath, { ...options, readDir }),
     loadDirectoryChildren: (
       workspaceRoot: string,
       dirPath: string,

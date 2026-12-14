@@ -73,6 +73,8 @@
     createCachedWorkspaceTraversal,
     createWorkspaceDirectoryCache,
   } from "../lib/services/workspaceDirectoryCache";
+  import { isNativeSearchAvailable } from "../lib/services/nativeWorkspaceSearch";
+  import { listWorkspaceFilesNative } from "../lib/services/nativeWorkspaceListing";
   import {
     createWorkspaceFileCatalogRegistry,
     type WorkspaceFileCatalogRegistry,
@@ -164,6 +166,7 @@
   const workspaceDirectoryCache = createWorkspaceDirectoryCache();
   const cachedWorkspaceTraversal = createCachedWorkspaceTraversal({
     cache: workspaceDirectoryCache,
+    listCatalogFilesNative: isNativeSearchAvailable() ? listWorkspaceFilesNative : undefined,
   });
   const projectTreeController = createProjectTreeController(
     (nextState) => {

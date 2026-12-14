@@ -1,7 +1,12 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from "svelte";
   import type { EditorCommandRunner } from "../types/editor";
-  import { createSearchQuery, validateSearchQuery, type SearchQuery } from "../editor/searchQuery";
+  import type { EditorFindRequest } from "../editor/editorToolController";
+  import {
+    createSearchQuery,
+    escapeRegexForSearch,
+    validateSearchQuery,
+  } from "../editor/searchQuery";
 
   let {
     findQuery = $bindable(""),
@@ -9,8 +14,13 @@
     findCaseSensitive = $bindable(false),
     findWholeWord = $bindable(false),
     findRegexp = $bindable(false),
-    /** Non-empty selection text to seed the query with on first open. */
-    seedSelection = "",
+    /**
+     * Returns single-line selected text to seed the query with (empty when
+     * there is nothing useful). Read on open and on every re-focus request.
+     */
+    getSelectionSeed = () => "",
+    /** Focus / next / previous requests from commands while the panel is open. */
+    findRequest = { kind: "focus", nonce: 0 } as EditorFindRequest,
     getEditorRunner = (() => null) as () => EditorCommandRunner | null,
     notify = (_message: string) => {},
     documentId = null as string | null,
@@ -21,7 +31,8 @@
     findCaseSensitive?: boolean;
     findWholeWord?: boolean;
     findRegexp?: boolean;
-    seedSelection?: string;
+    getSelectionSeed?: () => string;
+    findRequest?: EditorFindRequest;
     getEditorRunner?: () => EditorCommandRunner | null;
     notify?: (message: string) => void;
     documentId?: string | null;
@@ -37,6 +48,8 @@
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let showReplace = $state(true);
   let mounted = false;
+  /** Last request nonce handled, so a re-render does not replay a request. */
+  let handledRequestNonce = untrack(() => findRequest.nonce);
 
   /** The unified query assembled from the panel's toggle state. */
   const query = $derived(
@@ -54,7 +67,9 @@
   const queryError = $derived(
     findQuery && !validation.ok ? validation.reason : "",
   );
-  const canSearch = $derived(findQuery.trim().length > 0 && validation.ok);
+  // Whitespace is a legitimate query (double spaces, trailing tabs…).
+  const canSearch = $derived(findQuery.length > 0 && validation.ok);
+  const noMatches = $derived(canSearch && matchCount === 0);
 
   const matchCountText = $derived(
     findQuery
@@ -62,7 +77,7 @@
         ? "No results"
         : currentMatch === 0
           ? `${matchCount} found`
-          : `${currentMatch}/${matchCount}`
+          : `${currentMatch} of ${matchCount}`
       : "",
   );
 
@@ -73,6 +88,10 @@
     onClose();
   }
 
+  /**
+   * Type-ahead search: highlight every match and select the nearest one at or
+   * after the selection start, so extending the query keeps the current match.
+   */
   function runIncrementalSearch(): void {
     if (searchTimer) {
       clearTimeout(searchTimer);
@@ -86,7 +105,7 @@
       return;
     }
     runner?.setSearchQuery(query);
-    runner?.findNext(query);
+    runner?.findNext(query, { includeCurrent: true });
     updateMatchInfo();
   }
 
@@ -139,6 +158,34 @@
     updateMatchInfo();
   }
 
+  /**
+   * Seed from the editor selection (escaped in regex mode so the selected text
+   * is still matched literally), then focus and select the query field.
+   */
+  function seedAndFocus(): void {
+    const seed = getSelectionSeed();
+    if (seed) {
+      findQuery = findRegexp ? escapeRegexForSearch(seed) : seed;
+    }
+    findInputEl?.focus();
+    findInputEl?.select();
+  }
+
+  function toggleCaseSensitive(): void {
+    findCaseSensitive = !findCaseSensitive;
+    scheduleSearch();
+  }
+
+  function toggleWholeWord(): void {
+    findWholeWord = !findWholeWord;
+    scheduleSearch();
+  }
+
+  function toggleRegexp(): void {
+    findRegexp = !findRegexp;
+    scheduleSearch();
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     const isMod = event.metaKey || event.ctrlKey;
 
@@ -160,16 +207,57 @@
       return;
     }
 
-    if (isMod && event.key.toLowerCase() === "f") {
+    // Cmd/Ctrl+F inside the panel re-selects the query (it used to close the
+    // panel, unlike every other editor); Escape is the way out.
+    if (isMod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
       event.preventDefault();
       event.stopPropagation();
-      close();
+      findInputEl?.focus();
+      findInputEl?.select();
       return;
     }
 
-    if (event.key === "Enter") {
+    // Cmd/Ctrl+G (Shift for previous) also steps while the panel has focus.
+    if (isMod && !event.altKey && event.key.toLowerCase() === "g") {
       event.preventDefault();
       event.stopPropagation();
+      if (event.shiftKey) {
+        findPrev();
+      } else {
+        findNext();
+      }
+      return;
+    }
+
+    // Option toggles: Alt+C / Alt+W / Alt+R (with Cmd on macOS as well).
+    // `event.code` because Option+C types "ç" on macOS.
+    if (event.altKey && !event.shiftKey && !event.ctrlKey) {
+      const toggle =
+        event.code === "KeyC" ? toggleCaseSensitive
+        : event.code === "KeyW" ? toggleWholeWord
+        : event.code === "KeyR" ? toggleRegexp
+        : null;
+      if (toggle) {
+        event.preventDefault();
+        event.stopPropagation();
+        toggle();
+        return;
+      }
+    }
+
+    if (event.key === "Enter") {
+      if (event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Cmd/Ctrl+Enter in the replace field replaces every match.
+      if (isMod && document.activeElement === replaceInputEl) {
+        replaceAll();
+        return;
+      }
+      if (document.activeElement === replaceInputEl && !event.shiftKey) {
+        replaceCurrent();
+        return;
+      }
       if (event.shiftKey) {
         findPrev();
       } else {
@@ -196,12 +284,7 @@
   onMount(() => {
     mounted = true;
     panelEl?.addEventListener("keydown", handleKeydown);
-    // Seed the query from a non-empty single selection on first open.
-    if (!findQuery && seedSelection) {
-      findQuery = seedSelection;
-    }
-    findInputEl?.focus();
-    findInputEl?.select();
+    seedAndFocus();
     if (findQuery) {
       runIncrementalSearch();
     }
@@ -218,6 +301,30 @@
       searchTimer = null;
     }
     getEditorRunner()?.setSearchQuery(createSearchQuery({ text: "", regexp: false }));
+  });
+
+  // Commands routed while the panel is open: Cmd/Ctrl+F re-focuses and
+  // re-seeds from the current selection; Find Next/Previous step through
+  // matches here so the counter stays in sync.
+  $effect(() => {
+    const request = findRequest;
+    if (!mounted || request.nonce === handledRequestNonce) {
+      return;
+    }
+    handledRequestNonce = request.nonce;
+    untrack(() => {
+      if (request.kind === "focus") {
+        const before = findQuery;
+        seedAndFocus();
+        if (findQuery !== before || matchCount === 0) {
+          runIncrementalSearch();
+        }
+      } else if (request.kind === "next") {
+        findNext();
+      } else {
+        findPrev();
+      }
+    });
   });
 
   // Re-apply the current query to the editor when this pane switches to a different
@@ -258,25 +365,22 @@
       <input
         type="text"
         class="fr-input"
-        class:fr-input-error={Boolean(queryError)}
-        placeholder="Find..."
+        class:fr-input-error={Boolean(queryError) || noMatches}
+        placeholder="Find"
         bind:value={findQuery}
         bind:this={findInputEl}
         oninput={scheduleSearch}
         aria-invalid={Boolean(queryError)}
         aria-label="Find"
       />
-      <span class="fr-counter">{matchCountText}</span>
+      <span class="fr-counter" class:fr-counter-empty={noMatches} aria-live="polite">{matchCountText}</span>
       <button
         type="button"
         class="search-control-btn"
         class:search-control-btn-active={findCaseSensitive}
-        title="Match case"
+        title="Match case (Alt+C)"
         aria-pressed={findCaseSensitive}
-        onclick={() => {
-          findCaseSensitive = !findCaseSensitive;
-          scheduleSearch();
-        }}
+        onclick={toggleCaseSensitive}
       >
         Aa
       </button>
@@ -284,12 +388,9 @@
         type="button"
         class="search-control-btn"
         class:search-control-btn-active={findWholeWord}
-        title="Whole word"
+        title="Whole word (Alt+W)"
         aria-pressed={findWholeWord}
-        onclick={() => {
-          findWholeWord = !findWholeWord;
-          scheduleSearch();
-        }}
+        onclick={toggleWholeWord}
       >
         W
       </button>
@@ -297,19 +398,16 @@
         type="button"
         class="search-control-btn"
         class:search-control-btn-active={findRegexp}
-        title="Regular expression"
+        title="Regular expression (Alt+R)"
         aria-pressed={findRegexp}
-        onclick={() => {
-          findRegexp = !findRegexp;
-          scheduleSearch();
-        }}
+        onclick={toggleRegexp}
       >
         .*
       </button>
-      <button type="button" class="search-control-btn" title="Previous (Shift+Enter)" disabled={!canSearch} onclick={findPrev}>
+      <button type="button" class="search-control-btn" title="Previous match (Shift+Enter)" disabled={!canSearch} onclick={findPrev}>
         &#x25B2;
       </button>
-      <button type="button" class="search-control-btn" title="Next (Enter)" disabled={!canSearch} onclick={findNext}>
+      <button type="button" class="search-control-btn" title="Next match (Enter)" disabled={!canSearch} onclick={findNext}>
         &#x25BC;
       </button>
       <button type="button" class="search-control-btn search-control-btn-close" title="Close (Escape)" onclick={close}>
@@ -327,15 +425,15 @@
         <input
           type="text"
           class="fr-input"
-          placeholder="Replace..."
+          placeholder="Replace"
           bind:value={replaceValue}
           bind:this={replaceInputEl}
           aria-label="Replace"
         />
-        <button type="button" class="search-control-btn search-control-btn-wide" title="Replace current match" disabled={!canSearch} onclick={replaceCurrent}>
+        <button type="button" class="search-control-btn search-control-btn-wide" title="Replace current match (Enter)" disabled={!canSearch} onclick={replaceCurrent}>
           Replace
         </button>
-        <button type="button" class="search-control-btn search-control-btn-wide" title="Replace all matches" disabled={!canSearch} onclick={replaceAll}>
+        <button type="button" class="search-control-btn search-control-btn-wide" title="Replace all matches (Cmd/Ctrl+Enter)" disabled={!canSearch} onclick={replaceAll}>
           All
         </button>
       </div>
@@ -436,6 +534,10 @@
     min-width: 44px;
     text-align: right;
     flex-shrink: 0;
+  }
+
+  .fr-counter-empty {
+    color: var(--color-danger);
   }
 
   .fr-error {

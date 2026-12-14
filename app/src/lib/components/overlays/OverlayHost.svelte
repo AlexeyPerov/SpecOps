@@ -26,6 +26,7 @@
   import { DEFAULT_CONSOLE_HEIGHT_PX } from "../../services/consoleTabPrefs";
   import { rankCommands } from "../../picker/commandRanking";
   import { rankFiles } from "../../picker/fileRanking";
+  import { parseQuickOpenQuery } from "../../picker/quickOpenQuery";
   import { rankHeadings } from "../../picker/headingRanking";
   import { rankSnippets } from "../../picker/snippetRanking";
   import type { AppCommandId } from "../../domain/contracts";
@@ -45,7 +46,10 @@
     OverlayHostApi,
     OverlayKind,
     ProjectSearchPanelState,
+    ProjectSearchResultTarget,
   } from "./overlayHostTypes";
+  import { escapeRegexForSearch } from "../../editor/searchQuery";
+  import { onDestroy } from "svelte";
 
   interface Props {
     activeWorkspaceRoot: string | null;
@@ -137,6 +141,10 @@
   let projectSearchNonce = $state(0);
   /** Monotonic generation to cancel in-flight searches. */
   let projectSearchGeneration = $state(0);
+  /** Pending search-as-you-type run (imperative timer, not reactive state). */
+  let projectSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+  /** Typing pause before the workspace is searched (VS Code uses ~300 ms). */
+  const PROJECT_SEARCH_TYPE_DELAY_MS = 350;
 
   // -------------------------------------------------------------------------
   // Session list panel state (was +page.svelte:344-353)
@@ -163,9 +171,11 @@
   // -------------------------------------------------------------------------
   // Picker derived rankings (was +page.svelte:451-462, 608-673)
   // -------------------------------------------------------------------------
+  /** `name:line[:column]` — the location applies to whichever file is picked. */
+  const quickOpenParsedQuery = $derived(parseQuickOpenQuery(quickOpenQuery));
   const quickOpenResults = $derived(
     quickOpenOpen
-      ? rankFiles(quickOpenCatalogSnapshot, quickOpenQuery, quickOpenRecencyInputs)
+      ? rankFiles(quickOpenCatalogSnapshot, quickOpenParsedQuery.text, quickOpenRecencyInputs)
       : {
           matches: [],
           totalMatches: 0,
@@ -341,12 +351,83 @@
     };
   }
 
-  function closeProjectSearch(): void {
+  onDestroy(() => cancelProjectSearchDebounce());
+
+  function cancelProjectSearchDebounce(): void {
+    if (projectSearchDebounce) {
+      clearTimeout(projectSearchDebounce);
+      projectSearchDebounce = null;
+    }
+  }
+
+  /**
+   * Cancel any in-flight run and start a new one after `delayMs` (0 = now).
+   * Blank or invalid queries just clear the results.
+   */
+  function scheduleProjectSearch(delayMs: number): void {
+    cancelProjectSearchDebounce();
     projectSearchGeneration += 1;
-    projectSearchOpen = false;
-    projectSearchResults = [];
-    projectSearchStatus = "";
     projectSearchRunning = false;
+    if (!projectSearchQuery || projectSearchQueryError) {
+      projectSearchResults = [];
+      projectSearchStatus = "";
+      return;
+    }
+    const start = () => {
+      projectSearchDebounce = null;
+      void handlers.runProjectSearch(projectSearchQueryState());
+    };
+    if (delayMs <= 0) {
+      start();
+    } else {
+      projectSearchDebounce = setTimeout(start, delayMs);
+    }
+  }
+
+  /**
+   * Seed Find in Project from a non-empty single-line editor selection, as
+   * editors do; escaped when regex mode is on so it still matches literally.
+   * Returns true when the query changed.
+   */
+  function seedProjectSearchFromSelection(): boolean {
+    const host = getEditorWorkbench().getActiveHost();
+    const selection = host?.queries.selection.getSelection();
+    if (!host || !selection?.ok || selection.value.empty) {
+      return false;
+    }
+    const { from, to } = selection.value;
+    if (to - from > 500) {
+      return false;
+    }
+    const content = host.queries.document.getDocumentContent();
+    if (!content.ok) {
+      return false;
+    }
+    const text = content.value.slice(from, to);
+    if (!text.trim() || text.includes("\n")) {
+      return false;
+    }
+    const seed = projectSearchRegex ? escapeRegexForSearch(text) : text;
+    if (seed === projectSearchQuery) {
+      return false;
+    }
+    projectSearchQuery = seed;
+    return true;
+  }
+
+  /**
+   * Closing only stops a running scan: the query and the last results stay,
+   * so reopening the panel (or toggling it to read the editor) does not
+   * throw away a search.
+   */
+  function closeProjectSearch(): void {
+    cancelProjectSearchDebounce();
+    projectSearchOpen = false;
+    if (projectSearchRunning) {
+      projectSearchGeneration += 1;
+      projectSearchRunning = false;
+      projectSearchStatus = "Stopped.";
+    }
   }
 
   /**
@@ -502,6 +583,9 @@
         projectSearchOpen = true;
         projectSearchFocusReplace = options?.focusReplace ?? false;
         projectSearchNonce += 1;
+        if (seedProjectSearchFromSelection()) {
+          scheduleProjectSearch(0);
+        }
         break;
       case "addMultiple":
         void handlers.openAddMultipleWorkspaces();
@@ -557,12 +641,11 @@
     coordinator.closeAllOnWorkspaceSwitch();
     // M8 — cancel and clear project search on workspace switch so results
     // from the previous workspace never open after the switch.
-    if (projectSearchOpen) {
-      projectSearchGeneration += 1;
-      projectSearchResults = [];
-      projectSearchStatus = "";
-      projectSearchRunning = false;
-    }
+    cancelProjectSearchDebounce();
+    projectSearchGeneration += 1;
+    projectSearchResults = [];
+    projectSearchStatus = "";
+    projectSearchRunning = false;
     // NOTE: sessionList / addMultiple / timeline are
     // intentionally NOT closed here — pre-existing behavior pinned by L14.
   }
@@ -614,11 +697,13 @@
   // (No event-bus back-channel — straight function refs through the exported
   // instance surface.)
   // -------------------------------------------------------------------------
+  /** Search button / Enter: stop a running scan, otherwise search now. */
   async function runProjectSearch(): Promise<void> {
+    cancelProjectSearchDebounce();
     if (projectSearchRunning) {
       projectSearchGeneration += 1;
       projectSearchRunning = false;
-      projectSearchStatus = "Stopped. Press Search to try again.";
+      projectSearchStatus = "Stopped. Press Enter to search again.";
       return;
     }
     await handlers.runProjectSearch(projectSearchQueryState());
@@ -630,39 +715,38 @@
       () => handlers.runProjectSearch(projectSearchQueryState()),
     );
   }
-  async function openProjectSearchResult(path: string, line: number): Promise<void> {
-    await handlers.openProjectSearchResult(path, line);
+  async function openProjectSearchResult(
+    path: string,
+    match: ProjectSearchResultTarget,
+    options?: { focusEditor?: boolean },
+  ): Promise<void> {
+    await handlers.openProjectSearchResult(path, match, options);
   }
+  /**
+   * Search as you type: results update after a short pause instead of being
+   * wiped on every keystroke until Enter is pressed.
+   */
   function setProjectSearchQuery(value: string): void {
+    if (value === projectSearchQuery) return;
     projectSearchQuery = value;
-    projectSearchGeneration += 1;
-    projectSearchResults = [];
-    projectSearchStatus = "";
-    projectSearchRunning = false;
+    scheduleProjectSearch(PROJECT_SEARCH_TYPE_DELAY_MS);
   }
   function setProjectSearchReplace(value: string): void {
     projectSearchReplace = value;
   }
+  // Option toggles re-run the current query right away (they used to clear
+  // the results and wait for Enter).
   function setProjectSearchCaseSensitive(value: boolean): void {
     projectSearchCaseSensitive = value;
-    projectSearchGeneration += 1;
-    projectSearchResults = [];
-    projectSearchStatus = "";
-    projectSearchRunning = false;
+    scheduleProjectSearch(0);
   }
   function setProjectSearchWholeWord(value: boolean): void {
     projectSearchWholeWord = value;
-    projectSearchGeneration += 1;
-    projectSearchResults = [];
-    projectSearchStatus = "";
-    projectSearchRunning = false;
+    scheduleProjectSearch(0);
   }
   function setProjectSearchRegex(value: boolean): void {
     projectSearchRegex = value;
-    projectSearchGeneration += 1;
-    projectSearchResults = [];
-    projectSearchStatus = "";
-    projectSearchRunning = false;
+    scheduleProjectSearch(0);
   }
   function setProjectSearchHeight(heightPx: number): void {
     projectSearchHeightPx = heightPx;
@@ -708,7 +792,7 @@
     open={quickOpenOpen}
     results={quickOpenResults}
     onSelect={(path: string) => {
-      void handlers.handleQuickOpenSelect(path);
+      void handlers.handleQuickOpenSelect(path, quickOpenParsedQuery);
     }}
     onClose={closeQuickOpen}
     onRefresh={refreshQuickOpenCatalog}

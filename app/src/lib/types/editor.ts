@@ -135,7 +135,12 @@ export type EditorLineActions = {
 
 /** Cursor/navigation actions. */
 export type EditorNavigationActions = {
-  goToLine: (line: number) => EditorActionResult;
+  /**
+   * Move to a 1-based line. With `column` (1-based) the caret lands there; with
+   * `length` as well the range is selected (e.g. a project-search match).
+   * Off-screen targets are centred.
+   */
+  goToLine: (line: number, column?: number, length?: number) => EditorActionResult;
   /** Jump to a markdown heading by key; unfolds covering folds. */
   jumpToHeading: (headingKey: string) => EditorActionResult;
 };
@@ -197,8 +202,17 @@ export type EditorBookmarkQueries = {
 };
 
 /** Find/replace and search-highlight configuration (M8.1 query model). */
+/** Options for find-next. */
+export type EditorFindNextOptions = {
+  /**
+   * Accept a match starting at the current selection start (type-ahead
+   * search) instead of searching after the selection.
+   */
+  includeCurrent?: boolean;
+};
+
 export type EditorSearchActions = {
-  findNext: (query: SearchQuery) => EditorActionResult;
+  findNext: (query: SearchQuery, options?: EditorFindNextOptions) => EditorActionResult;
   findPrevious: (query: SearchQuery) => EditorActionResult;
   replaceCurrent: (query: SearchQuery) => EditorActionResult;
   replaceAndFindNext: (query: SearchQuery) => EditorActionResult;
@@ -361,14 +375,14 @@ export type EditorCommandRunner = {
   undoOccurrence: () => boolean;
   setWrap: (value: boolean) => void;
   setZoom: (zoom: number) => void;
-  findNext: (query: SearchQuery) => boolean;
+  findNext: (query: SearchQuery, options?: EditorFindNextOptions) => boolean;
   findPrevious: (query: SearchQuery) => boolean;
   replaceCurrent: (query: SearchQuery) => boolean;
   replaceAndFindNext: (query: SearchQuery) => boolean;
   replaceAll: (query: SearchQuery) => number;
   setSearchQuery: (query: SearchQuery) => void;
   getMatchInfo: (query: SearchQuery) => MatchInfo;
-  goToLine: (line: number) => boolean;
+  goToLine: (line: number, column?: number, length?: number) => boolean;
   toggleFold: () => boolean;
   fold: () => boolean;
   unfold: () => boolean;

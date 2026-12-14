@@ -154,6 +154,20 @@ export async function buildEditMenu(runCommand: (commandId: AppCommandId) => voi
     commandId: "app.toggleFindReplace",
     runCommand,
   });
+  const findNextItem = await commandItem({
+    id: "cmd.edit.findNext",
+    text: "Find Next",
+    accelerator: "CmdOrCtrl+G",
+    commandId: "edit.findNext",
+    runCommand,
+  });
+  const findPreviousItem = await commandItem({
+    id: "cmd.edit.findPrevious",
+    text: "Find Previous",
+    accelerator: "Shift+F3",
+    commandId: "edit.findPrevious",
+    runCommand,
+  });
   const commandPaletteItem = await commandItem({
     id: "cmd.edit.commandPalette",
     text: "Command Palette",
@@ -351,6 +365,8 @@ export async function buildEditMenu(runCommand: (commandId: AppCommandId) => voi
       await PredefinedMenuItem.new({ item: "Separator" }),
       commandPaletteItem,
       findReplaceItem,
+      findNextItem,
+      findPreviousItem,
       findInProjectItem,
       replaceInProjectItem,
       goToItem,
@@ -586,6 +602,8 @@ export const NATIVE_MENU_COMMAND_IDS: readonly AppCommandId[] = [
   "edit.redo",
   "app.openCommandPalette",
   "app.toggleFindReplace",
+  "edit.findNext",
+  "edit.findPrevious",
   "app.toggleGoTo",
   "app.findInProject",
   "app.replaceInProject",

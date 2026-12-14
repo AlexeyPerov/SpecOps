@@ -6,6 +6,11 @@ import {
 } from "./overlayHostHandlers";
 import { searchInProject, type ProjectSearchResult } from "../../services/projectSearch";
 
+vi.mock("../../services/openActivePath", () => ({
+  openActivePathInPane: vi.fn(async () => ({ kind: "opened" })),
+  describeOpenActivePathResult: () => "Opened.",
+}));
+
 vi.mock("../../services/confirmDialogUi", () => ({
   requestConfirm: vi.fn(async () => true),
 }));
@@ -201,7 +206,7 @@ describe("createOverlayHostHandlers.runProjectSearch", () => {
     expect(searchInProjectMock).toHaveBeenCalledTimes(1);
     expect(setProjectSearchResults).toHaveBeenCalledWith([]);
     expect(setProjectSearchStatus.mock.calls.at(-1)).toEqual([
-      "No results (7 files scanned, 2 unreadable)",
+      "No results in 7 files, 2 unreadable",
     ]);
     expect(setProjectSearchRunning.mock.calls.at(-1)).toEqual([false]);
   });
@@ -245,10 +250,40 @@ describe("createOverlayHostHandlers.runProjectSearch", () => {
     expect(statuses).toContain("Searching… 200 files");
     expect(statuses).toContain("Searching… 400 files");
   });
+
+  it("publishes streamed results before the scan finishes, sorted by path", async () => {
+    searchInProjectMock.mockReset();
+    const match = { line: 1, column: 1, lineText: "foo", from: 0, to: 3, length: 3 };
+    let release: () => void = () => {};
+    const published: string[][] = [];
+    searchInProjectMock.mockImplementation(async (_root, _query, options) => {
+      options?.onFileResult?.({ path: "/ws/b.ts", matches: [match] });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      options?.onFileResult?.({ path: "/ws/a.ts", matches: [match] });
+      await new Promise<void>((resolve) => { release = resolve; });
+      return {
+        ok: true,
+        results: [{ path: "/ws/a.ts", matches: [match] }, { path: "/ws/b.ts", matches: [match] }],
+        truncated: false,
+        scannedFiles: 2,
+        unreadableFiles: 0,
+      };
+    });
+    const setProjectSearchResults = vi.fn((results: { path: string }[]) => {
+      published.push(results.map((result) => result.path));
+    });
+    const handlers = createOverlayHostHandlers(makeDeps({ setProjectSearchResults }));
+    const run = handlers.runProjectSearch(QUERY);
+    await vi.waitFor(() => expect(published).toContainEqual(["/ws/b.ts"]));
+    await vi.waitFor(() => expect(published).toContainEqual(["/ws/a.ts", "/ws/b.ts"]), { timeout: 1000 });
+    release();
+    await run;
+    expect(published.at(-1)).toEqual(["/ws/a.ts", "/ws/b.ts"]);
+  });
 });
 
 describe("createOverlayHostHandlers.openProjectSearchResult", () => {
-  it("opens the path and jumps to the line after a Svelte tick", async () => {
+  it("opens the path and selects the match after a Svelte tick", async () => {
     const openAndActivatePath = vi.fn(async () => {});
     const goToLine = vi.fn();
     const handlers = createOverlayHostHandlers(
@@ -261,9 +296,30 @@ describe("createOverlayHostHandlers.openProjectSearchResult", () => {
           }) as never,
       }),
     );
-    await handlers.openProjectSearchResult("/tmp/ws/a.ts", 12);
+    await handlers.openProjectSearchResult("/tmp/ws/a.ts", { line: 12, column: 5, length: 3 });
     expect(openAndActivatePath).toHaveBeenCalledWith("/tmp/ws/a.ts");
-    expect(goToLine).toHaveBeenCalledWith(12);
+    expect(goToLine).toHaveBeenCalledWith(12, 5, 3);
+  });
+
+  it("switches a markdown preview to the editor and can focus it", async () => {
+    const goToLine = vi.fn();
+    const focus = vi.fn();
+    const setMarkdownViewMode = vi.fn();
+    const handlers = createOverlayHostHandlers(
+      makeDeps({
+        getActiveDocumentMarkdownViewMode: () => "preview",
+        setMarkdownViewMode,
+        getEditorWorkbench: () =>
+          ({
+            getActiveHost: () => ({ focus }),
+            getActiveRunner: () => ({ goToLine }),
+          }) as never,
+      }),
+    );
+    await handlers.openProjectSearchResult("/tmp/ws/a.md", { line: 2, column: 1, length: 4 }, { focusEditor: true });
+    expect(setMarkdownViewMode).toHaveBeenCalledWith("edit");
+    expect(goToLine).toHaveBeenCalledWith(2, 1, 4);
+    expect(focus).toHaveBeenCalled();
   });
 
   it("skips goToLine when line is not positive", async () => {
@@ -277,7 +333,7 @@ describe("createOverlayHostHandlers.openProjectSearchResult", () => {
           }) as never,
       }),
     );
-    await handlers.openProjectSearchResult("/tmp/ws/a.ts", 0);
+    await handlers.openProjectSearchResult("/tmp/ws/a.ts", { line: 0, column: 1, length: 1 });
     expect(goToLine).not.toHaveBeenCalled();
   });
 });
@@ -392,4 +448,38 @@ it("does not replace after the workspace changes during confirmation", async () 
   );
   expect(replaceInProjectFile).not.toHaveBeenCalled();
   expect(deps.setProjectSearchRunning).not.toHaveBeenCalled();
+});
+
+describe("createOverlayHostHandlers.handleQuickOpenSelect", () => {
+  it("jumps to file:line:column after opening and closes the picker", async () => {
+    const goToLine = vi.fn();
+    const focus = vi.fn();
+    const setQuickOpenOpen = vi.fn();
+    const handlers = createOverlayHostHandlers(
+      makeDeps({
+        setQuickOpenOpen,
+        getEditorWorkbench: () =>
+          ({
+            getActiveHost: () => ({ focus }),
+            getActiveRunner: () => ({ goToLine }),
+          }) as never,
+      }),
+    );
+    await handlers.handleQuickOpenSelect("/ws/a.ts", { line: 42, column: 7 });
+    expect(setQuickOpenOpen).toHaveBeenCalledWith(false);
+    expect(goToLine).toHaveBeenCalledWith(42, 7);
+    expect(focus).toHaveBeenCalled();
+  });
+
+  it("does not move the caret without a location", async () => {
+    const goToLine = vi.fn();
+    const handlers = createOverlayHostHandlers(
+      makeDeps({
+        getEditorWorkbench: () =>
+          ({ getActiveHost: () => null, getActiveRunner: () => ({ goToLine }) }) as never,
+      }),
+    );
+    await handlers.handleQuickOpenSelect("/ws/a.ts");
+    expect(goToLine).not.toHaveBeenCalled();
+  });
 });

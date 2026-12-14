@@ -10,9 +10,13 @@
  * 2. `defaultKeymap` — movement, delete, select-all, add-cursor, etc.
  * 3. `historyKeymap` — Mod-z / Mod-y (and platform variants)
  *
- * Selection keymap precedence (separate `keymap.of`, ordered before base in
- * the extension list so its bindings win over `defaultKeymap` when overlapped):
- * 1. `searchKeymap` — occurrence selection (Mod-d, Mod-Shift-l)
+ * CodeMirror's `searchKeymap` is deliberately not installed. Every chord in it
+ * belongs to an app command: Mod-f / Mod-g / F3 opened CodeMirror's own search
+ * panel next to the app's find panel, Mod-Alt-g opened its go-to-line prompt,
+ * and Mod-d / Mod-Shift-l ran a second time after the app command (the window
+ * keymap still sees the event), so one Cmd+D selected two occurrences. Find,
+ * find next/previous, go to line and occurrence selection all run through
+ * app commands, which honour user binding overrides.
  *
  * `allowMultipleSelections` enables native multi-cursor / column selection so
  * modifier-click, column-drag, and occurrence commands work across all panes.
@@ -30,7 +34,7 @@ import {
   historyKeymap,
   indentWithTab,
 } from "@codemirror/commands";
-import { search, searchKeymap } from "@codemirror/search";
+import { search } from "@codemirror/search";
 import { EditorView, ViewPlugin, drawSelection, keymap, lineNumbers } from "@codemirror/view";
 import { createSyntaxHighlightExtension } from "./editorHighlight";
 import {
@@ -64,12 +68,9 @@ export type EditorExtensionGroupName =
  * Documented keymap order. Tests assert this sequence so future feature
  * keymaps can be inserted intentionally rather than by accident.
  *
- * `searchKeymap` runs first so occurrence-selection bindings (Mod-d) win over
- * any overlapping entry in `defaultKeymap`. The remaining three mirror the
- * original base precedence.
+ * Mirrors the base precedence above.
  */
 export const BASE_KEYMAP_PRECEDENCE = [
-  "searchKeymap",
   "indentWithTab",
   "defaultKeymap",
   "historyKeymap",
@@ -310,9 +311,9 @@ export function buildNamedExtensionGroups(
         drawSelection(),
         // Copy/Cut with an empty selection do nothing (no line-wise copy).
         emptySelectionClipboardExtension(),
+        // Search state only (no keymap, so no CodeMirror search panel); the
+        // app's find panel drives `RegExpCursor` directly.
         search(),
-        // Selection keymap (occurrence commands) — wins over defaultKeymap overlaps.
-        keymap.of([...searchKeymap]),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         compartments.lineWrap.of(wrapLinesExtension(wrapLines)),
         compartments.fontSize.of(zoomFontSizeExtension(zoomPercent)),

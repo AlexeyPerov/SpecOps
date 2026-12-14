@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  enumerateCatalogWorkspaceFiles,
   enumerateOpenableWorkspaceFiles,
   joinDirectoryPath,
   type WorkspaceListEntry,
@@ -91,4 +92,35 @@ it("excludes pipes and sockets from the searchable file catalog", async () => {
     { name: "a.ts", isFile: true, isDirectory: false },
   ] });
   expect(result.paths).toEqual(["/ws/a.ts"]);
+});
+
+describe("enumerateCatalogWorkspaceFiles", () => {
+  it("lists every openable file, not only known languages, and leaves binaries out", async () => {
+    const file = (name: string): WorkspaceListEntry => ({ name, isDirectory: false, isFile: true });
+    const result = await enumerateCatalogWorkspaceFiles("/ws", {
+      readDir: async () => [
+        file("Main.java"),
+        file("App.kt"),
+        file("main.c"),
+        file("styles.scss"),
+        file("Game.csproj"),
+        file("config.ini"),
+        file("logo.png"),
+        file("manual.pdf"),
+        file("bundle.zip"),
+        file("font.woff2"),
+        file("Native.dll"),
+      ],
+    });
+    expect(result.paths).toEqual([
+      "/ws/App.kt",
+      "/ws/config.ini",
+      "/ws/Game.csproj",
+      "/ws/logo.png",
+      "/ws/main.c",
+      "/ws/Main.java",
+      "/ws/manual.pdf",
+      "/ws/styles.scss",
+    ].sort((a, b) => a.localeCompare(b)));
+  });
 });

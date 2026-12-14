@@ -36,7 +36,15 @@
     onRegexChange?: (value: boolean) => void;
     onRunSearch?: () => void;
     onReplaceAll?: () => void;
-    onOpenResult?: (path: string, line: number) => void;
+    /**
+     * Open a result at its match. `focusEditor` is set for keyboard Enter so
+     * typing can continue in the file; a click keeps focus in the list.
+     */
+    onOpenResult?: (
+      path: string,
+      match: { line: number; column: number; length: number },
+      options?: { focusEditor?: boolean },
+    ) => void;
   }
 
   let {
@@ -82,6 +90,7 @@
   let showReplace = $state(false);
   let findInputEl: HTMLInputElement | null = $state(null);
   let replaceInputEl: HTMLInputElement | null = $state(null);
+  let resultsEl: HTMLDivElement | null = $state(null);
 
   /** Navigation and replacement are disabled when the query is blank or invalid. */
   const canSearch = $derived(query.length > 0 && !queryError);
@@ -198,22 +207,113 @@
     }
   });
 
-  // P03-08-31: reset per-file collapse/expansion when a fresh result set lands
-  // so stale expand state from a previous query does not bleed into the new one.
+  // P03-08-31: reset per-file collapse/expansion when a new search starts (the
+  // result list is cleared first), so stale expand state from a previous query
+  // does not bleed into the new one. Results now stream in while a scan runs;
+  // resetting on every update would undo the user's collapses mid-scan.
   $effect(() => {
-    // Track by the first path + total so a re-render with the same results
-    // (e.g. a status update) does not wipe the user's manual expansions.
-    const signature = results.map((r) => r.path).join("\0");
-    void signature;
-    collapsedFiles = emptySet<string>();
-    expandedMatchFiles = emptySet<string>();
+    if (results.length === 0) {
+      collapsedFiles = emptySet<string>();
+      expandedMatchFiles = emptySet<string>();
+    }
   });
+
+  function splitPath(path: string): { name: string; dir: string } {
+    const relative = workspaceRoot ? relativePathFromRoot(path, workspaceRoot) : path;
+    const slash = relative.lastIndexOf("/");
+    return slash >= 0
+      ? { name: relative.slice(slash + 1), dir: relative.slice(0, slash) }
+      : { name: relative, dir: "" };
+  }
+
+  /** Focusable rows of the result tree, in visual order. */
+  function resultRows(): HTMLElement[] {
+    return resultsEl
+      ? [...resultsEl.querySelectorAll<HTMLElement>("[data-ps-row]")]
+      : [];
+  }
+
+  function focusRow(index: number): void {
+    const rows = resultRows();
+    if (rows.length === 0) return;
+    const clamped = Math.max(0, Math.min(rows.length - 1, index));
+    rows[clamped]!.focus();
+    rows[clamped]!.scrollIntoView?.({ block: "nearest" });
+  }
+
+  /**
+   * Arrow-key navigation through files and matches (roving focus), like a
+   * tree: Up/Down move, Home/End jump, Left collapses a file or moves from a
+   * match to its file, Right expands. Enter on a match opens it in the editor.
+   */
+  function handleResultsKeydown(event: KeyboardEvent): void {
+    const rows = resultRows();
+    const current = rows.indexOf(document.activeElement as HTMLElement);
+    if (current < 0) return;
+    const row = rows[current]!;
+    const filePath = row.dataset.psFile ?? "";
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusRow(current + 1);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        if (current === 0) {
+          findInputEl?.focus();
+        } else {
+          focusRow(current - 1);
+        }
+        break;
+      case "Home":
+        event.preventDefault();
+        focusRow(0);
+        break;
+      case "End":
+        event.preventDefault();
+        focusRow(rows.length - 1);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        if (row.dataset.psRow === "match") {
+          focusRow(rows.findIndex((candidate) =>
+            candidate.dataset.psRow === "file" && candidate.dataset.psFile === filePath));
+        } else if (!isFileCollapsed(filePath)) {
+          toggleFile(filePath);
+        }
+        break;
+      case "ArrowRight":
+        event.preventDefault();
+        if (row.dataset.psRow === "file") {
+          if (isFileCollapsed(filePath)) {
+            toggleFile(filePath);
+          } else {
+            focusRow(current + 1);
+          }
+        }
+        break;
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        onClose?.();
+        break;
+    }
+  }
+
+  function openMatch(path: string, match: ProjectSearchMatch, focusEditor: boolean): void {
+    onOpenResult?.(path, { line: match.line, column: match.column, length: match.length }, { focusEditor });
+  }
 
   function handleKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       onClose?.();
+      return;
+    }
+    if (event.key === "ArrowDown" && results.length > 0) {
+      event.preventDefault();
+      focusRow(0);
       return;
     }
     if (event.key === "Enter") {
@@ -259,7 +359,7 @@
           type="text"
           class="ps-input"
           class:ps-input-error={Boolean(queryError)}
-          placeholder="Search workspace files — Enter to search"
+          placeholder="Search in workspace files"
           value={query}
           oninput={(e) => onQueryChange?.((e.currentTarget as HTMLInputElement).value)}
           onkeydown={handleKeydown}
@@ -270,7 +370,7 @@
           type="button"
           class="search-control-btn"
           class:search-control-btn-active={caseSensitive}
-          title="Match case"
+          title="Match case (Alt+C)"
           aria-pressed={caseSensitive}
           onclick={() => onCaseSensitiveChange?.(!caseSensitive)}
         >
@@ -280,7 +380,7 @@
           type="button"
           class="search-control-btn"
           class:search-control-btn-active={wholeWord}
-          title="Whole word"
+          title="Whole word (Alt+W)"
           aria-pressed={wholeWord}
           onclick={() => onWholeWordChange?.(!wholeWord)}
         >
@@ -290,7 +390,7 @@
           type="button"
           class="search-control-btn"
           class:search-control-btn-active={regex}
-          title="Regular expression"
+          title="Regular expression (Alt+R)"
           aria-pressed={regex}
           onclick={() => onRegexChange?.(!regex)}
         >
@@ -344,39 +444,60 @@
       <div class="ps-query-error" role="alert">{queryError}</div>
     {/if}
 
-    <div class="ps-status" role="status" aria-live="polite">{status || "Enter a query, then press Enter or Search."}</div>
+    <div class="ps-status" role="status" aria-live="polite">{status || (query ? "" : "Type to search saved files in the workspace.")}</div>
     <div class="ps-scope" title={workspaceRoot ?? undefined}>
-      {workspaceRoot ? `Workspace: ${workspaceRoot} · ` : ""}Saved text files · excludes hidden files, dependencies and build folders
+      Skips hidden files, binary files and dependency/build folders (node_modules, dist, build, target…)
     </div>
 
-    <div class="ps-results" role="list" aria-busy={running}>
+    <div
+      class="ps-results"
+      role="tree"
+      tabindex="-1"
+      aria-label="Search results"
+      aria-busy={running}
+      bind:this={resultsEl}
+      onkeydown={handleResultsKeydown}
+    >
       {#each results as result (result.path)}
         {@const collapsed = isFileCollapsed(result.path)}
-        <div class="ps-file" role="listitem">
-          <button
-            type="button"
-            class="ps-file-toggle"
-            title={collapsed ? "Expand" : "Collapse"}
-            aria-expanded={!collapsed}
-            onclick={() => toggleFile(result.path)}
-          >
-            {collapsed ? "▸" : "▾"}
-          </button>
-          <span class="ps-file-path" title={result.path}>{workspaceRoot ? relativePathFromRoot(result.path, workspaceRoot) : result.path}</span>
+        {@const parts = splitPath(result.path)}
+        <button
+          type="button"
+          class="ps-file"
+          role="treeitem"
+          aria-expanded={!collapsed}
+          aria-selected="false"
+          title={result.path}
+          data-ps-row="file"
+          data-ps-file={result.path}
+          onclick={() => toggleFile(result.path)}
+        >
+          <span class="ps-file-toggle" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+          <span class="ps-file-path"><span class="ps-file-name">{parts.name}</span>{#if parts.dir}<span class="ps-file-dir">{parts.dir}</span>{/if}</span>
           <span class="ps-file-count">{result.matches.length}</span>
-        </div>
+        </button>
         {#if !collapsed}
-          <ul class="ps-matches">
+          <ul class="ps-matches" role="group">
             {#each visibleMatchesFor(result) as match (match.from)}
               {@const snippet = preview(match)}
-              <li>
+              <li role="none">
                 <button
                   type="button"
                   class="ps-match"
-                  title="Open at this match"
-                  onclick={() => onOpenResult?.(result.path, match.line)}
+                  role="treeitem"
+                  aria-selected="false"
+                  title={`Line ${match.line}, column ${match.column}`}
+                  data-ps-row="match"
+                  data-ps-file={result.path}
+                  onclick={() => openMatch(result.path, match, false)}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      openMatch(result.path, match, true);
+                    }
+                  }}
                 >
-                  <span class="ps-match-line">L{match.line}:{match.column}</span>
+                  <span class="ps-match-line">{match.line}</span>
                   <span class="ps-match-text">{snippet.before}<mark>{snippet.hit}</mark>{snippet.after}</span>
                 </button>
               </li>
@@ -384,11 +505,12 @@
           </ul>
           {@const hidden = hiddenMatchCountFor(result)}
           {#if hidden > 0}
-            <div class="ps-file ps-show-more">
-              <div class="ps-chevron-spacer"></div>
+            <div class="ps-show-more">
               <button
                 type="button"
                 class="ps-show-more-btn"
+                data-ps-row="more"
+                data-ps-file={result.path}
                 onclick={() => showAllMatchesFor(result.path)}
               >
                 Show {hidden} more match{hidden === 1 ? "" : "es"} in this file
@@ -531,43 +653,68 @@
   }
 
   .ps-file {
+    width: 100%;
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-2) 0;
+    padding: var(--space-2) var(--space-2) var(--space-2) 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .ps-file:hover,
+  .ps-file:focus-visible,
+  .ps-match:focus-visible {
+    background: var(--color-hover);
+    outline: none;
+  }
+
+  .ps-file:focus-visible,
+  .ps-match:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--color-accent);
   }
 
   .ps-file-toggle {
     width: 16px;
-    height: 16px;
-    border: none;
-    background: transparent;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    font-size: var(--font-size-xs);
-    padding: 0;
     flex-shrink: 0;
-  }
-
-  .ps-file-toggle:hover {
-    color: var(--color-text-primary);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-xs);
+    text-align: center;
   }
 
   .ps-file-path {
     flex: 1;
     min-width: 0;
     font-size: var(--font-size-status);
-    color: var(--color-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+
+  .ps-file-name {
+    color: var(--color-text-primary);
+    font-weight: 600;
+  }
+
+  .ps-file-dir {
+    margin-left: var(--space-4);
+    color: var(--color-text-secondary);
   }
 
   .ps-file-count {
     flex-shrink: 0;
+    min-width: 18px;
+    padding: 0 var(--space-3);
+    border-radius: 999px;
+    background: var(--color-surface-2);
     font-size: var(--font-size-status);
     color: var(--color-text-secondary);
+    text-align: center;
   }
 
   .ps-matches {
@@ -599,7 +746,9 @@
 
   .ps-match-line {
     flex-shrink: 0;
-    color: var(--color-accent);
+    min-width: 3ch;
+    text-align: right;
+    color: var(--color-text-secondary);
     font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   }
 
@@ -619,7 +768,7 @@
   }
 
   .ps-show-more {
-    padding-left: calc(16px + var(--space-3));
+    padding-left: calc(16px + var(--space-3) + var(--space-3));
   }
 
   .ps-show-more-btn {

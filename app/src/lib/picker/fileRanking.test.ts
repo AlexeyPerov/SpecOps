@@ -66,8 +66,95 @@ describe("rankFiles", () => {
     const ranked = rankFiles(snapshot(entries), "components/button");
     expect(ranked.matches).toHaveLength(1);
     expect(ranked.matches[0]!.entry.relativePath).toBe("src/components/Button.svelte");
-    // Alt-text-only matches produce no highlight ranges.
-    expect(ranked.matches[0]!.ranges).toEqual([]);
+    // The path matches through the relative path; its final segment is still
+    // highlighted in the basename.
+    expect(ranked.matches[0]!.ranges).toEqual([{ start: 0, end: 6 }]);
+  });
+
+  it("highlights the contiguous basename hit instead of scattered letters", () => {
+    const entries = [
+      entry("src/lib/components/ProjectSearchPanel.svelte"),
+      entry("src/lib/services/projectSearch.ts"),
+    ];
+    const ranked = rankFiles(snapshot(entries), "panel");
+    expect(ranked.matches).toHaveLength(1);
+    expect(ranked.matches[0]!.entry.basename).toBe("ProjectSearchPanel.svelte");
+    // "Panel" (13..18), not p…a(rch)…n…e…l.
+    expect(ranked.matches[0]!.ranges).toEqual([{ start: 13, end: 18 }]);
+  });
+
+  it("does not let an open file's scattered match outrank an exact filename match", () => {
+    const entries = [
+      entry("src/lib/components/FileStatusPanel.svelte"),
+      entry("src/lib/services/fs.ts"),
+    ];
+    const ranked = rankFiles(snapshot(entries), "fs", {
+      openPaths: ["/ws/src/lib/components/FileStatusPanel.svelte"],
+      recentPaths: ["/ws/src/lib/components/FileStatusPanel.svelte"],
+    });
+    expect(paths(ranked.matches)).toEqual([
+      "src/lib/services/fs.ts",
+      "src/lib/components/FileStatusPanel.svelte",
+    ]);
+  });
+
+  it("does not let an open file outrank a prefix filename match", () => {
+    const entries = [
+      entry("src/lib/components/ProjectSearchPanel.svelte"),
+      entry("src/lib/components/PanelHeader.svelte"),
+    ];
+    const ranked = rankFiles(snapshot(entries), "panel", {
+      openPaths: ["/ws/src/lib/components/ProjectSearchPanel.svelte"],
+    });
+    expect(ranked.matches[0]!.entry.basename).toBe("PanelHeader.svelte");
+  });
+
+  it("orders comparable matches open, then recent, then catalog-only", () => {
+    const entries = [entry("a/index.ts"), entry("b/index.ts"), entry("c/index.ts")];
+    const ranked = rankFiles(snapshot(entries), "index", {
+      openPaths: ["/ws/c/index.ts"],
+      recentPaths: ["/ws/b/index.ts"],
+    });
+    expect(paths(ranked.matches)).toEqual(["c/index.ts", "b/index.ts", "a/index.ts"]);
+  });
+
+  it("requires every space-separated word to match, in any order", () => {
+    const entries = [
+      entry("src/lib/components/ProjectSearchPanel.svelte"),
+      entry("src/lib/components/SearchablePickerShell.svelte"),
+      entry("src/lib/components/ProjectPanel.svelte"),
+      entry("src/lib/editor/searchQuery.ts"),
+    ];
+    const ranked = rankFiles(snapshot(entries), "search panel");
+    expect(paths(ranked.matches)).toEqual(["src/lib/components/ProjectSearchPanel.svelte"]);
+    // Both words are highlighted in the basename.
+    expect(ranked.matches[0]!.ranges).toEqual([
+      { start: 7, end: 18 },
+    ]);
+    expect(paths(rankFiles(snapshot(entries), "panel search").matches)).toEqual([
+      "src/lib/components/ProjectSearchPanel.svelte",
+    ]);
+  });
+
+  it("matches folder/name queries against the relative path", () => {
+    const entries = [
+      entry("src/lib/components/ProjectSearchPanel.svelte"),
+      entry("src/lib/services/panelState.ts"),
+      entry("docs/panel.md"),
+    ];
+    const ranked = rankFiles(snapshot(entries), "components/panel");
+    expect(paths(ranked.matches)).toEqual(["src/lib/components/ProjectSearchPanel.svelte"]);
+    expect(ranked.matches[0]!.ranges).toEqual([{ start: 13, end: 18 }]);
+    // Word + folder mix: "lib panel" narrows to files under lib.
+    expect(paths(rankFiles(snapshot(entries), "services panel").matches)).toEqual([
+      "src/lib/services/panelState.ts",
+    ]);
+  });
+
+  it("does not match the workspace root path outside the relative path", () => {
+    const entries = [entry("src/a.ts", "/Users/someone/Projects/spec-ops")];
+    expect(rankFiles(snapshot(entries), "someone").matches).toEqual([]);
+    expect(rankFiles(snapshot(entries), "projects").matches).toEqual([]);
   });
 
   it("ranks exact basename matches above prefix-only basename matches", () => {

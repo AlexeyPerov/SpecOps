@@ -42,6 +42,7 @@ import {
   editorReplaceAndFindNext,
   editorReplaceCurrent,
   editorSetSearchQuery,
+  revealRangeEffect,
 } from "./editorSearchOps";
 import {
   selectAllOccurrencesOp,
@@ -104,15 +105,27 @@ function goToLine(
   view: EditorView,
   line: number,
   updateCursor: () => void,
+  column?: number,
+  length?: number,
 ): boolean {
   if (!Number.isFinite(line) || line < 1) {
     return false;
   }
-  const clampedLine = Math.min(line, view.state.doc.lines);
+  const clampedLine = Math.min(Math.floor(line), view.state.doc.lines);
   const target = view.state.doc.line(clampedLine);
+  // Column/length come from a scan of the file on disk; clamp to the line so a
+  // buffer edited since the scan still gets a valid (if approximate) target.
+  const offset = column !== undefined && Number.isFinite(column) && column > 1
+    ? Math.min(Math.floor(column) - 1, target.length)
+    : 0;
+  const from = target.from + offset;
+  const to = length !== undefined && Number.isFinite(length) && length > 0
+    ? Math.min(from + Math.floor(length), target.to)
+    : from;
+  unfoldAroundPosition(view, from);
   view.dispatch({
-    selection: EditorSelection.cursor(target.from),
-    scrollIntoView: true,
+    selection: EditorSelection.range(from, to),
+    effects: revealRangeEffect(view, from, to),
   });
   updateCursor();
   return true;
@@ -306,12 +319,12 @@ export function createEditorDomainApis(
       },
     },
     navigation: {
-      goToLine: (line) => {
+      goToLine: (line, column, length) => {
         const view = getView();
         if (!view) {
           return unavailable();
         }
-        return goToLine(view, line, updateCursor) ? ok() : disabled();
+        return goToLine(view, line, updateCursor, column, length) ? ok() : disabled();
       },
       jumpToHeading: (headingKey) => {
         const view = getView();
@@ -333,12 +346,12 @@ export function createEditorDomainApis(
       },
     },
     search: {
-      findNext: (query) => {
+      findNext: (query, options) => {
         const view = getView();
         if (!view) {
           return unavailable();
         }
-        const found = editorFindNext(view, query);
+        const found = editorFindNext(view, query, options);
         if (found) {
           updateCursor();
         }

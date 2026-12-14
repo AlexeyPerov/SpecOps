@@ -465,8 +465,11 @@
     close: () => overlayHost?.api.closeOverlay("projectSearch"),
     run: () => overlayHost?.runProjectSearch(),
     replaceAll: () => overlayHost?.replaceAllInProject(),
-    openResult: (path: string, line: number) =>
-      overlayHost?.openProjectSearchResult(path, line),
+    openResult: (
+      path: string,
+      match: { line: number; column: number; length: number },
+      options?: { focusEditor?: boolean },
+    ) => overlayHost?.openProjectSearchResult(path, match, options),
     persistHeight: () => overlayHost?.persistProjectSearchHeight(),
   };
 
@@ -510,8 +513,12 @@
     void ps.replaceAll();
   }
 
-  function handleProjectSearchOpenResult(path: string, line: number): void {
-    void ps.openResult(path, line);
+  function handleProjectSearchOpenResult(
+    path: string,
+    match: { line: number; column: number; length: number },
+    options?: { focusEditor?: boolean },
+  ): void {
+    void ps.openResult(path, match, options);
   }
 
   function handleReorderWorkspaces(fromIndex: number, toIndex: number): void {

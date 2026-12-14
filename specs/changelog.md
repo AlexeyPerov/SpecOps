@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-14 22:33 MSK — Search fixes: in-file find, Find in Project and Quick Open
+
+**Find in file**
+- F3, Cmd/Ctrl+G and (when the editor had focus) Cmd/Ctrl+F opened CodeMirror's built-in search bar next to the app's find panel, Cmd/Ctrl+Alt+G opened its go-to-line prompt, and Cmd/Ctrl+D / Cmd/Ctrl+Shift+L ran twice (editor keymap, then the app command), so one Cmd+D could select two occurrences. The editor no longer installs that keymap; find, go to line and occurrence selection run only through app commands (which honour binding overrides).
+- New commands Find Next (Cmd+G, F3) and Find Previous (Shift+F3), also in the Edit menu and palette. With the panel open they step through it so its counter stays current; with it closed they reuse the last query, and an empty query opens the panel. Cmd+Shift+G stays with Version Control.
+- Cmd/Ctrl+F re-focuses and re-selects the find field instead of closing the panel (from the editor and inside the panel); Escape closes. Opening or re-focusing seeds the query from a single-line selection every time (the old query used to win once anything had been searched); in regex mode the seed is escaped.
+- Type-ahead search kept skipping the current match: each keystroke searched after the selection, so "f" → "fo" → "foo" jumped to later occurrences. It now keeps a match at the selection start. Found matches inside folds are unfolded, and off-screen matches are centred instead of pinned to the edge.
+- Whitespace-only queries can be stepped through and replaced. Alt+C / Alt+W / Alt+R toggle case / whole word / regex (by key code, so Option on macOS works); Enter in the replace field replaces the current match, Cmd/Ctrl+Enter replaces all. A query with no matches is marked in red; the counter reads "N of M".
+- Whole word never matched non-ASCII words (JavaScript `\b` is ASCII-only, so Cyrillic, accented and similar words were never found) and failed for queries that start or end with punctuation (`foo(`, `@Input`). Whole word is now a post-match check on Unicode letters, digits, marks and `_`, shared by the editor, highlighting, Find in Project and replace. Wrap-around and previous-match scans read past the caret so a word glued to the following text is not mistaken for a whole word.
+
+**Find in Project**
+- Search as you type (350 ms pause); case / whole-word / regex toggles re-run the search instead of clearing the results. Enter searches immediately; the button stops a running scan.
+- Results stream in while the scan runs (sorted by path, published at most every 150 ms) with "scanned/total files · N results" progress, instead of appearing only at the end. Collapsed files stay collapsed while more results arrive.
+- Opening a result selects the matched text at its column (it used to place the caret at the start of the line), unfolds and centres it, and switches a Markdown preview to the editor. Enter on a result also focuses the editor; a click keeps focus in the list.
+- Keyboard navigation: Down from the query field enters the results; Up/Down/Home/End move, Left/Right collapse/expand or move between a match and its file; Escape closes. File rows show the name and folder separately and toggle on click.
+- Cmd/Ctrl+Shift+F seeds the query from a single-line editor selection and searches right away. Closing the panel keeps the query and results (a running scan is stopped); switching workspaces still clears them.
+- Quick Open and Find in Project only listed about thirty known extensions, so `.java`, `.kt`, `.swift`, `.c`/`.h`, `.scss`, `.vue`, `.ini`, `.csproj` and similar files never appeared, although the project tree opens them. The file catalog now includes every file except known binary formats (archives, executables, media, fonts, office documents…); images and PDFs stay for their previews. Open All in Folder keeps the language allow-list.
+- The scan skips binary files by extension before any filesystem call and no longer reports NUL-containing (binary) files as "unreadable".
+
+**Quick Open**
+- Ranking: characters were aligned greedily left to right (so "panel" against `ProjectSearchPanel.svelte` matched p…a…n…e…l across the name, with matching highlights), and an open or recent file got a bonus large enough to outrank an exact filename match. Matching now picks the best of contiguous-substring, shortest-window and word-start alignments, and open/recent files only get a small bonus.
+- Space-separated words match independently in any order ("search panel", "panel search"); words with "/" match the relative path ("components/panel") and still highlight the file name. The absolute directory is no longer searched, so fragments of the workspace root path stopped matching every file. Word starts are recognised in non-ASCII names.
+- `name:line` and `name:line:column` open the chosen file at that position.
+
+- Validation: new regressions for each fix above (whole-word Unicode/punctuation, type-ahead, wrap boundary, editor keymap chords, find commands and panel requests, panel seeding/shortcuts, streaming results and collapse state, result keyboard navigation and match selection, catalog eligibility, binary skipping, Quick Open ranking, multi-word and `:line` queries); the whole-word tests fail on the previous matcher. All 353 frontend test files / 3539 tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-12-05 18:23 MSK — Update visible workspace Git badges during external Git operations
 
 - Keep visible windows eligible for event-driven Git status reads while another application has focus. Hidden windows defer reads, and periodic rechecks still require focus.

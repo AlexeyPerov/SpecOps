@@ -2,11 +2,15 @@
  * File-candidate ranking adapter over shared fuzzy scoring.
  *
  * Translates {@link WorkspaceFileCatalogSnapshot} entries into fuzzy-rankable
- * candidates (basename as primary text, relative path + directory as alt
- * texts), applies stable recency boosts from already-open / recent-file state
- * without changing persisted formats, deduplicates by normalized key, and
- * bounds the displayed result set while retaining total-match / loading
- * metadata for the picker chrome.
+ * candidates (basename as primary text, workspace-relative path as alt text),
+ * applies small recency boosts from already-open / recent-file state without
+ * changing persisted formats, deduplicates by normalized key, and bounds the
+ * displayed result set while retaining total-match / loading metadata for the
+ * picker chrome.
+ *
+ * Only the relative path is searchable besides the basename: the absolute
+ * directory also contains the workspace root (e.g. "/Users/name/Projects/app"),
+ * so any query fragment of the root used to match every file in the catalog.
  *
  * Pure and side-effect free: no state mutation, no I/O.
  */
@@ -60,24 +64,34 @@ export interface RankedFilesResult {
 const DEFAULT_LIMIT = 200;
 
 /**
- * Recency score for a normalized path. Open files get the highest band, then
- * recent files by reverse index (most recent wins), then 0 for catalog-only.
- * Multiplied by the shared ranking tie-break weight internally.
+ * Score bonus for open / recent files. Deliberately small: it settles
+ * comparable matches (open > recent > catalog) but cannot lift a scattered
+ * match in an open file above an exact or prefix filename match, which earn
+ * 40+ points more. The fine-grained order inside a band comes from the
+ * tie-break score below.
+ */
+const OPEN_FILE_BOOST = 12;
+const RECENT_FILE_BOOST = 6;
+
+/**
+ * Recency band for a normalized path. Open files get the highest tie-break,
+ * then recent files by reverse index (most recent wins), then 0 for
+ * catalog-only entries.
  */
 function recencyScoreFor(
   normalizedPath: string,
   openKeys: ReadonlySet<string>,
   recentKeys: readonly string[],
-): { score: number; recency: "open" | "recent" | null } {
+): { score: number; boost: number; recency: "open" | "recent" | null } {
   if (openKeys.has(normalizedPath)) {
-    return { score: 1000, recency: "open" };
+    return { score: 1000, boost: OPEN_FILE_BOOST, recency: "open" };
   }
   const recentIndex = recentKeys.indexOf(normalizedPath);
   if (recentIndex >= 0) {
-    // Most recent (index 0) gets the highest recent boost; decay by index.
-    return { score: 500 - recentIndex, recency: "recent" };
+    // Most recent (index 0) gets the highest recent tie-break; decay by index.
+    return { score: 500 - recentIndex, boost: RECENT_FILE_BOOST, recency: "recent" };
   }
-  return { score: 0, recency: null };
+  return { score: 0, boost: 0, recency: null };
 }
 
 /**
@@ -152,12 +166,15 @@ export function rankFiles(
   }
 
   const candidates: FuzzyCandidate<WorkspaceFileEntry>[] = deduped.map((entry) => {
-    const { score } = recencyScoreFor(entry.key, openKeys, recentKeys);
+    const { score, boost } = recencyScoreFor(entry.key, openKeys, recentKeys);
     return {
       item: entry,
       text: entry.basename,
-      altTexts: [entry.relativePath, entry.directory],
+      // The relative path ends with the basename and contains every folder
+      // name, so it covers directory and "folder/name" queries.
+      altTexts: entry.relativePath && entry.relativePath !== entry.basename ? [entry.relativePath] : [],
       recentScore: score,
+      boost,
     };
   });
 

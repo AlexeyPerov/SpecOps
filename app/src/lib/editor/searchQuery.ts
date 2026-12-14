@@ -9,7 +9,11 @@
  * - Literal mode: query text is regex-escaped; replacement is inserted verbatim.
  * - Regex mode: query text is a raw pattern; replacement supports `$1`, `$<name>`,
  *   `$$`, and `$&` capture expansion.
- * - Whole-word wraps the pattern in `\b(?:…)\b` using ASCII word boundaries.
+ * - Whole-word accepts a match only when it is not glued to a neighbouring word
+ *   character on a side where the match itself starts/ends with a word
+ *   character. Word characters are Unicode letters, digits, marks and `_`, so
+ *   Cyrillic and other non-ASCII words work, and queries such as `foo(` or
+ *   `@Input` still match as whole words.
  * - Case-insensitive uses the RegExp `i` flag.
  */
 
@@ -36,14 +40,77 @@ export interface MatchRange {
   to: number;
 }
 
+/** Match filter accepted by `RegExpCursor` (`options.test`). */
+type MatchTest = (from: number, to: number, match: RegExpExecArray) => boolean;
+
 /**
  * Internal representation: compiled regex source + flags, ready for
  * `RegExpCursor`. Both literal and regex queries compile to this form so the
- * matching engine is unified.
+ * matching engine is unified. Whole-word matching is a post-match `test`
+ * rather than `\b` assertions: JavaScript `\b` only knows ASCII word
+ * characters, so `\bслово\b` never matched, and a query ending in a
+ * punctuation character (`foo(`) demanded a word character after it.
  */
 interface CompiledQuery {
   source: string;
   ignoreCase: boolean;
+  test?: MatchTest;
+}
+
+const WORD_CHAR = /[\p{L}\p{N}\p{M}_]/u;
+
+function codePointBefore(text: string, index: number): string {
+  if (index <= 0) return "";
+  const low = text.charCodeAt(index - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+    const high = text.charCodeAt(index - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return text.slice(index - 2, index);
+  }
+  return text.slice(index - 1, index);
+}
+
+function codePointAt(text: string, index: number): string {
+  if (index >= text.length) return "";
+  const point = text.codePointAt(index);
+  return point === undefined ? "" : String.fromCodePoint(point);
+}
+
+function isWordChar(char: string): boolean {
+  return char.length > 0 && WORD_CHAR.test(char);
+}
+
+/**
+ * Whole-word filter: a side of the match needs a boundary only when the match
+ * starts (or ends) with a word character there. `match.input` is the line (or
+ * flattened chunk) the cursor matched against, so neighbouring characters are
+ * read from it directly.
+ */
+const wholeWordTest: MatchTest = (_from, _to, match) => {
+  const text = match.input;
+  const start = match.index;
+  const end = start + match[0].length;
+  if (start === end) return false;
+  const startsWithWord = isWordChar(codePointAt(text, start));
+  const endsWithWord = isWordChar(codePointBefore(text, end));
+  if (startsWithWord && isWordChar(codePointBefore(text, start))) return false;
+  if (endsWithWord && isWordChar(codePointAt(text, end))) return false;
+  return true;
+};
+
+/** Build a `RegExpCursor` for a compiled query over `[from, to)`. */
+export function createQueryCursor(
+  text: Text,
+  compiled: CompiledQuery,
+  from?: number,
+  to?: number,
+): RegExpCursor {
+  return new RegExpCursor(
+    text,
+    compiled.source,
+    { ignoreCase: compiled.ignoreCase, test: compiled.test },
+    from,
+    to,
+  );
 }
 
 /** Escape a literal string for safe embedding inside a RegExp pattern. */
@@ -52,24 +119,28 @@ function escapeRegex(value: string): string {
 }
 
 /**
- * Compile the query into a regex pattern source and case flag.
- * Literal text is escaped; whole-word wraps the pattern in ASCII `\b`.
- * Returns `null` only when the pattern source is empty.
+ * Escape text so it matches literally as a regex-mode query (used when the
+ * find field is seeded from a selection while regex mode is on).
+ */
+export function escapeRegexForSearch(value: string): string {
+  return escapeRegex(value);
+}
+
+/**
+ * Compile the query into a regex pattern source, case flag and optional
+ * whole-word filter. Literal text is escaped. Returns `null` only when the
+ * pattern source is empty.
  */
 function compileQuery(query: SearchQuery): CompiledQuery | null {
   if (!query.text) {
     return null;
   }
-  let source: string;
-  if (query.regexp) {
-    source = query.text;
-  } else {
-    source = escapeRegex(query.text);
-  }
-  if (query.wholeWord) {
-    source = `\\b(?:${source})\\b`;
-  }
-  return { source, ignoreCase: !query.caseSensitive };
+  const source = query.regexp ? query.text : escapeRegex(query.text);
+  return {
+    source,
+    ignoreCase: !query.caseSensitive,
+    test: query.wholeWord ? wholeWordTest : undefined,
+  };
 }
 
 /**
@@ -95,7 +166,6 @@ export function validateSearchQuery(query: SearchQuery): SearchQueryValidation {
   }
   if (query.regexp) {
     try {
-      // Validate the user's raw pattern (wrapping for whole-word is safe syntactically).
       const compiled = compileQuery(query)!;
       void new RegExp(compiled.source, `mu${compiled.ignoreCase ? "i" : ""}`);
     } catch (error: unknown) {
@@ -150,13 +220,7 @@ export function findAllRangesInText(
   }
   const ranges: MatchRange[] = [];
   try {
-    const cursor = new RegExpCursor(
-      text,
-      compiled.source,
-      { ignoreCase: compiled.ignoreCase },
-      from,
-      to,
-    );
+    const cursor = createQueryCursor(text, compiled, from, to);
     while (ranges.length < limit && !cursor.next().done) {
       ranges.push({ from: cursor.value.from, to: cursor.value.to });
     }
@@ -254,9 +318,7 @@ export function replaceAllInString(
   let writePos = 0;
   let count = 0;
   try {
-    const cursor = new RegExpCursor(text, compiled.source, {
-      ignoreCase: compiled.ignoreCase,
-    });
+    const cursor = createQueryCursor(text, compiled);
     while (!cursor.next().done) {
       const { from, to, match } = cursor.value;
       if (from > writePos) {
@@ -303,9 +365,7 @@ export function buildReplaceAllChanges(
   const changes: { from: number; to: number; insert: string }[] = [];
   let count = 0;
   try {
-    const cursor = new RegExpCursor(text, compiled.source, {
-      ignoreCase: compiled.ignoreCase,
-    });
+    const cursor = createQueryCursor(text, compiled);
     while (!cursor.next().done) {
       const { from, to, match } = cursor.value;
       const insert = query.regexp

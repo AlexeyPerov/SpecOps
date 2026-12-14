@@ -57,7 +57,7 @@ export function editorHostToCommandRunner(host: EditorHost): EditorCommandRunner
     setZoom: (zoom) => {
       host.actions.view.setZoom(zoom);
     },
-    findNext: (query) => host.actions.search.findNext(query).ok,
+    findNext: (query, options) => host.actions.search.findNext(query, options).ok,
     findPrevious: (query) => host.actions.search.findPrevious(query).ok,
     replaceCurrent: (query) => host.actions.search.replaceCurrent(query).ok,
     replaceAndFindNext: (query) =>
@@ -73,7 +73,8 @@ export function editorHostToCommandRunner(host: EditorHost): EditorCommandRunner
       const result = host.queries.search.getMatchInfo(query);
       return result.ok ? result.value : { total: 0, current: 0 };
     },
-    goToLine: (line) => host.actions.navigation.goToLine(line).ok,
+    goToLine: (line, column, length) =>
+      host.actions.navigation.goToLine(line, column, length).ok,
     toggleFold: () => host.actions.folding.toggle().ok,
     fold: () => host.actions.folding.fold().ok,
     unfold: () => host.actions.folding.unfold().ok,

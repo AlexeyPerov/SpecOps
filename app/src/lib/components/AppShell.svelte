@@ -244,7 +244,11 @@
     onRegexChange: (value: boolean) => void;
     onRunSearch: () => void;
     onReplaceAll: () => void;
-    onOpenResult: (path: string, line: number) => void;
+    onOpenResult: (
+      path: string,
+      match: { line: number; column: number; length: number },
+      options?: { focusEditor?: boolean },
+    ) => void;
   }
 
   /** Workspace actions offered by the sidebar's workspace context menu. */

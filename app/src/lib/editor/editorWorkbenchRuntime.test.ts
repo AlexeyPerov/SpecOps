@@ -364,7 +364,7 @@ describe("createEditorWorkbenchRuntime", () => {
     const runner = runtime.getActiveRunner();
     expect(runner).not.toBeNull();
     expect(runner?.goToLine(12)).toBe(true);
-    expect(goToLine).toHaveBeenCalledWith(12);
+    expect(goToLine).toHaveBeenCalledWith(12, undefined, undefined);
   });
 
   it("keeps hosts from different contexts with overlapping pane/document ids separate", () => {

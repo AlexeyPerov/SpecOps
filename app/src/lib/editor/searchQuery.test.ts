@@ -96,6 +96,54 @@ describe("findAllRangesInString — whole-word", () => {
     const ranges = findAllRangesInString("Foo foo", lit("Foo", { wholeWord: true, caseSensitive: true }));
     expect(ranges).toEqual([{ from: 0, to: 3 }]);
   });
+
+  it("matches non-ASCII (Cyrillic) words", () => {
+    const text = "слово словарь пред_слово слово.";
+    expect(findAllRangesInString(text, lit("слово", { wholeWord: true }))).toEqual([
+      { from: 0, to: 5 },
+      { from: 25, to: 30 },
+    ]);
+    expect(findAllRangesInString("Ёж ёжик ёж", lit("ёж", { wholeWord: true }))).toEqual([
+      { from: 0, to: 2 },
+      { from: 8, to: 10 },
+    ]);
+  });
+
+  it("treats accented letters and digits as word characters", () => {
+    expect(findAllRangesInString("café cafés caf", lit("caf", { wholeWord: true }))).toEqual([
+      { from: 11, to: 14 },
+    ]);
+    expect(findAllRangesInString("v2 v22 v2", lit("v2", { wholeWord: true }))).toEqual([
+      { from: 0, to: 2 },
+      { from: 7, to: 9 },
+    ]);
+  });
+
+  it("matches queries that start or end with punctuation", () => {
+    // `\b` used to demand a word character next to the "(" / "@".
+    expect(findAllRangesInString("foo() xfoo() foo (", lit("foo(", { wholeWord: true }))).toEqual([
+      { from: 0, to: 4 },
+    ]);
+    expect(findAllRangesInString("@Input x@Input @Inputs", lit("@Input", { wholeWord: true }))).toEqual([
+      { from: 0, to: 6 },
+      { from: 8, to: 14 },
+    ]);
+  });
+
+  it("applies to regex queries and keeps capture groups for replacement", () => {
+    const query = re("(\\w+)_id", { wholeWord: true, replacement: "$1Id" });
+    expect(findAllRangesInString("user_id xuser_idx order_id", query)).toEqual([
+      { from: 0, to: 7 },
+      { from: 18, to: 26 },
+    ]);
+    expect(replaceAllInString("user_id xuser_idx order_id", query).text).toBe("userId xuser_idx orderId");
+  });
+
+  it("finds a later whole word after rejecting an embedded occurrence on the same line", () => {
+    expect(findAllRangesInString("foofoo foo", lit("foo", { wholeWord: true }))).toEqual([
+      { from: 7, to: 10 },
+    ]);
+  });
 });
 
 describe("findAllRangesInString — regex", () => {

@@ -5,6 +5,7 @@
 
 import { readDir, type DirEntry } from "@tauri-apps/plugin-fs";
 import { isOpenableFilePath } from "../editor/editorLanguage";
+import { isCatalogFilePath } from "./fileContentKind";
 import { normalizePathForStorage, normalizePathSync } from "./diskFingerprint";
 
 export const SKIPPED_DIRECTORY_NAMES = new Set([
@@ -227,9 +228,21 @@ export async function enumerateWorkspaceFiles(
   return { paths, partialErrors, cancelled: false, truncated };
 }
 
-/** Editor catalog keeps its existing file eligibility independently of tree filters. */
+/** Open-all-in-folder keeps the known-language allow-list. */
 export function enumerateOpenableWorkspaceFiles(
   rootPath: string, options: EnumerateOpenableFilesOptions = {},
 ): Promise<EnumerateOpenableFilesResult> {
   return enumerateWorkspaceFiles(rootPath, { ...options, acceptsPath: isOpenableFilePath });
+}
+
+/**
+ * Quick Open / Find in Project catalog: every file the app can open, not just
+ * the languages it highlights. The allow-list used before hid `.java`, `.kt`,
+ * `.swift`, `.c`/`.h`, `.scss`, `.vue`, `.ini`, `.csproj`, … from both, even
+ * though the project tree opens them.
+ */
+export function enumerateCatalogWorkspaceFiles(
+  rootPath: string, options: EnumerateOpenableFilesOptions = {},
+): Promise<EnumerateOpenableFilesResult> {
+  return enumerateWorkspaceFiles(rootPath, { ...options, acceptsPath: isCatalogFilePath });
 }

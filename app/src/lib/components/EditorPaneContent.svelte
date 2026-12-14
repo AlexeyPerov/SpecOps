@@ -146,35 +146,28 @@
   const outlineOpen = $derived(toolSnapshot.activeTool === "outline");
 
   /**
-   * Text captured from the editor's main selection at the moment Find opens.
-   * Used to seed the query when the selection is non-empty and single-ranged;
-   * empty when there is nothing useful to seed.
+   * Text to seed the find query with: the main selection when it is non-empty
+   * and on one line (a multi-line selection is not a useful query). Read each
+   * time Find opens or is re-focused, so a new selection replaces the previous
+   * query instead of the panel reopening with stale text.
    */
-  let findReplaceSeedSelection = $state("");
-  let prevFindReplaceOpen = false;
-
-  // Seed the find query from a non-empty single selection when Find opens.
-  // Find/go-to field state lives only on the shared controller — panels bind
-  // via function bindings (M73) so inactive panes cannot clobber the query.
-  $effect(() => {
-    const isOpen = findReplaceOpen;
-    if (isOpen && !prevFindReplaceOpen) {
-      const host = getActiveEditorHost();
-      const selResult = host?.queries.selection.getSelection();
-      if (host && selResult?.ok && !selResult.value.empty) {
-        const docResult = host.queries.document.getDocumentContent();
-        if (docResult.ok) {
-          findReplaceSeedSelection = docResult.value.slice(
-            selResult.value.from,
-            selResult.value.to,
-          );
-        }
-      } else {
-        findReplaceSeedSelection = "";
-      }
+  function readFindSeed(): string {
+    const host = getActiveEditorHost();
+    const selResult = host?.queries.selection.getSelection();
+    if (!host || !selResult?.ok || selResult.value.empty) {
+      return "";
     }
-    prevFindReplaceOpen = isOpen;
-  });
+    const { from, to } = selResult.value;
+    if (to - from > 500) {
+      return "";
+    }
+    const docResult = host.queries.document.getDocumentContent();
+    if (!docResult.ok) {
+      return "";
+    }
+    const text = docResult.value.slice(from, to);
+    return text.includes("\n") ? "" : text;
+  }
 
   let paneSectionEl = $state<HTMLElement | null>(null);
 
@@ -654,7 +647,8 @@
         () => toolSnapshot.find.regexp,
         (value) => editorTools.setFindRegexp(value)
       }
-      seedSelection={findReplaceSeedSelection}
+      getSelectionSeed={readFindSeed}
+      findRequest={toolSnapshot.findRequest}
       getEditorRunner={getActiveEditorRunner}
       {notify}
       documentId={paneDocument?.id ?? null}

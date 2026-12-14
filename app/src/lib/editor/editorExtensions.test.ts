@@ -25,9 +25,48 @@ function countInjectedStyleRules(): number {
 }
 
 describe("editorExtensions", () => {
+  it("leaves find, find-next, go-to-line and occurrence chords to app commands", () => {
+    const compartments = createEditorExtensionCompartments();
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: "foo bar foo",
+        extensions: flattenExtensionGroups(
+          buildNamedExtensionGroups({ compartments, language: "plaintext", showMinimap: false }),
+        ),
+      }),
+      parent: document.body,
+    });
+    try {
+      const chords: KeyboardEventInit[] = [
+        { key: "f", ctrlKey: true },
+        { key: "f", metaKey: true },
+        { key: "g", ctrlKey: true },
+        { key: "g", metaKey: true },
+        { key: "g", ctrlKey: true, shiftKey: true },
+        { key: "F3" },
+        { key: "F3", shiftKey: true },
+        { key: "g", ctrlKey: true, altKey: true },
+        { key: "d", ctrlKey: true },
+        { key: "d", metaKey: true },
+        { key: "L", ctrlKey: true, shiftKey: true },
+      ];
+      for (const init of chords) {
+        const event = new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true });
+        view.contentDOM.dispatchEvent(event);
+        // Unhandled: the window keymap runs the app command exactly once.
+        expect(event.defaultPrevented, JSON.stringify(init)).toBe(false);
+      }
+      expect(view.dom.querySelector(".cm-search")).toBeNull();
+      expect(view.dom.querySelector(".cm-panels")).toBeNull();
+      expect(view.state.selection.ranges).toHaveLength(1);
+      expect(view.state.selection.main.empty).toBe(true);
+    } finally {
+      view.destroy();
+    }
+  });
+
   it("documents base keymap precedence", () => {
     expect(BASE_KEYMAP_PRECEDENCE).toEqual([
-      "searchKeymap",
       "indentWithTab",
       "defaultKeymap",
       "historyKeymap",

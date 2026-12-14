@@ -114,7 +114,7 @@
   {optionCount}
   optionIdPrefix={OPTION_ID_PREFIX}
   listId={LIST_ID}
-  placeholder="Search files by name…"
+  placeholder="Search files by name (add :line to jump to a line)"
   {onClose}
   onSelect={handleSelect}
   onQueryInput={handleQueryInput}

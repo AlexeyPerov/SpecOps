@@ -7,7 +7,7 @@
 import { readDir, type DirEntry } from "@tauri-apps/plugin-fs";
 import { normalizePathForStorage, normalizePathSync } from "./diskFingerprint";
 import {
-  enumerateOpenableWorkspaceFiles,
+  enumerateCatalogWorkspaceFiles,
   type EnumerateOpenableFilesResult,
 } from "./workspaceTraversal";
 import {
@@ -164,7 +164,7 @@ export function createCachedWorkspaceTraversal(deps: {
   return {
     readDir,
     enumerate: (rootPath, options) =>
-      enumerateOpenableWorkspaceFiles(rootPath, { ...options, readDir }),
+      enumerateCatalogWorkspaceFiles(rootPath, { ...options, readDir }),
     loadDirectoryChildren: (
       workspaceRoot: string,
       dirPath: string,

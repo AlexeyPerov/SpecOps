@@ -1,6 +1,48 @@
-import type { CommandHandlerMap } from "./types";
+import { createSearchQuery, validateSearchQuery } from "../../editor/searchQuery";
+import type { CommandContext, CommandHandlerMap } from "./types";
+
+/**
+ * Find Next / Previous outside the find panel. With the panel open the panel
+ * performs the step (so its counter stays current); otherwise the last query
+ * runs directly against the editor, and an empty query opens the panel.
+ */
+function runFindStep(
+  direction: "next" | "previous",
+  { getEditorTools, getEditorRunner, notify }: CommandContext,
+): void {
+  const tools = getEditorTools();
+  const snapshot = tools.getSnapshot();
+  if (snapshot.activeTool === "find" && tools.isBoundToActiveEditor()) {
+    tools.requestFind(direction);
+    return;
+  }
+  const query = createSearchQuery({
+    text: snapshot.find.query,
+    caseSensitive: snapshot.find.caseSensitive,
+    wholeWord: snapshot.find.wholeWord,
+    regexp: snapshot.find.regexp,
+  });
+  if (!query.text || !validateSearchQuery(query).ok) {
+    tools.openOrFocusFind();
+    return;
+  }
+  const runner = getEditorRunner();
+  if (!runner) {
+    return;
+  }
+  const found = direction === "next" ? runner.findNext(query) : runner.findPrevious(query);
+  if (!found) {
+    notify(`No results for "${snapshot.find.query}".`);
+  }
+}
 
 export const editHandlers: CommandHandlerMap = {
+  "edit.findNext": (context) => {
+    runFindStep("next", context);
+  },
+  "edit.findPrevious": (context) => {
+    runFindStep("previous", context);
+  },
   "edit.undo": ({ getEditorRunner }) => {
     getEditorRunner()?.undo();
   },

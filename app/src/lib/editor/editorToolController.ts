@@ -19,10 +19,21 @@ export type EditorFindState = {
   regexp: boolean;
 };
 
+/**
+ * A request for the open find panel: re-focus (and re-seed from the editor
+ * selection) or step to the next/previous match. `nonce` increments per
+ * request so repeated identical requests are still observed.
+ */
+export type EditorFindRequest = {
+  kind: "focus" | "next" | "previous";
+  nonce: number;
+};
+
 export type EditorToolSnapshot = {
   activeTool: EditorToolId | null;
   binding: EditorToolBinding | null;
   find: EditorFindState;
+  findRequest: EditorFindRequest;
   goToLineValue: string;
 };
 
@@ -39,6 +50,16 @@ export type EditorToolController = {
   open: (tool: EditorToolId) => void;
   close: (options?: { restoreFocus?: boolean }) => void;
   toggle: (tool: EditorToolId) => void;
+  /**
+   * Open the find panel for the active editor, or — when it is already open
+   * there — ask it to re-focus its query field and re-seed from the selection.
+   * Unlike `toggle`, never closes the panel (Escape does).
+   */
+  openOrFocusFind: () => void;
+  /** Ask the open find panel to focus or step; no-op when find is closed. */
+  requestFind: (kind: EditorFindRequest["kind"]) => void;
+  /** True when the active tool is bound to the currently active pane/document. */
+  isBoundToActiveEditor: () => boolean;
   setFindQuery: (query: string) => void;
   setFindReplace: (replace: string) => void;
   setFindCaseSensitive: (value: boolean) => void;
@@ -73,6 +94,7 @@ function cloneSnapshot(snapshot: EditorToolSnapshot): EditorToolSnapshot {
       ? { paneId: snapshot.binding.paneId, documentId: snapshot.binding.documentId }
       : null,
     find: { ...snapshot.find },
+    findRequest: { ...snapshot.findRequest },
     goToLineValue: snapshot.goToLineValue,
   };
 }
@@ -84,6 +106,7 @@ export function createEditorToolController(
     activeTool: null,
     binding: null,
     find: { query: "", replace: "", caseSensitive: false, wholeWord: false, regexp: false },
+    findRequest: { kind: "focus", nonce: 0 },
     goToLineValue: "",
   };
   const listeners = new Set<(next: EditorToolSnapshot) => void>();
@@ -148,6 +171,32 @@ export function createEditorToolController(
     open(tool);
   }
 
+  function isBoundToActiveEditor(): boolean {
+    return snapshot.activeTool !== null && bindingsEqual(snapshot.binding, deps.getActiveBinding());
+  }
+
+  function requestFind(kind: EditorFindRequest["kind"]): void {
+    if (disposed || snapshot.activeTool !== "find") {
+      return;
+    }
+    snapshot = {
+      ...snapshot,
+      findRequest: { kind, nonce: snapshot.findRequest.nonce + 1 },
+    };
+    emit();
+  }
+
+  function openOrFocusFind(): void {
+    if (disposed) {
+      return;
+    }
+    if (snapshot.activeTool === "find" && isBoundToActiveEditor()) {
+      requestFind("focus");
+      return;
+    }
+    open("find");
+  }
+
   function syncToEnvironment(): void {
     if (disposed || snapshot.activeTool === null) {
       return;
@@ -179,6 +228,9 @@ export function createEditorToolController(
       closeInternal(options);
     },
     toggle,
+    openOrFocusFind,
+    requestFind,
+    isBoundToActiveEditor,
     setFindQuery(query) {
       if (disposed || snapshot.find.query === query) {
         return;
@@ -229,6 +281,7 @@ export function createEditorToolController(
         activeTool: null,
         binding: null,
         find: { query: "", replace: "", caseSensitive: false, wholeWord: false, regexp: false },
+        findRequest: { kind: "focus", nonce: 0 },
         goToLineValue: "",
       };
     },

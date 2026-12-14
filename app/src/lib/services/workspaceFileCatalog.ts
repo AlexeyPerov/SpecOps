@@ -6,13 +6,13 @@
 
 import { normalizePathForStorage, normalizePathSync } from "./diskFingerprint";
 import {
-  enumerateOpenableWorkspaceFiles,
+  enumerateCatalogWorkspaceFiles,
   normalizeWorkspaceRoot,
   relativePathFromRoot,
   shouldSkipHeavyDirectoryName,
   type EnumerateOpenableFilesResult,
 } from "./workspaceTraversal";
-import { isOpenableFilePath } from "../editor/editorLanguage";
+import { isCatalogFilePath } from "./fileContentKind";
 import type { FileWatcherEventKind } from "./fileWatcher";
 
 /**
@@ -163,7 +163,7 @@ const DEFAULT_INVALIDATE_DEBOUNCE_MS = 400;
 export function createWorkspaceFileCatalog(
   deps: WorkspaceFileCatalogDeps = {},
 ): WorkspaceFileCatalog {
-  const enumerate = deps.enumerate ?? enumerateOpenableWorkspaceFiles;
+  const enumerate = deps.enumerate ?? enumerateCatalogWorkspaceFiles;
   const invalidateDebounceMs = deps.invalidateDebounceMs ?? DEFAULT_INVALIDATE_DEBOUNCE_MS;
   const onBeforeRebuild = deps.onBeforeRebuild;
   const statPath = deps.statPath;
@@ -288,7 +288,7 @@ export function createWorkspaceFileCatalog(
    */
   function addEntry(root: string, path: string): boolean {
     const key = normalizePathSync(path);
-    if (!isOpenableFilePath(path) || shouldSkipCatalogPath(root, path)) {
+    if (!isCatalogFilePath(path) || shouldSkipCatalogPath(root, path)) {
       return false;
     }
     if (entryKeys.has(key)) {

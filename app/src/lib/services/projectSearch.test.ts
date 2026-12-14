@@ -279,7 +279,26 @@ describe("workspace scan safety", () => {
   it("skips NUL-containing binary files", async () => {
     readTextFileMock.mockResolvedValue("foo\0bar");
     const outcome = await searchInProject("/ws", lit("foo"), { files: ["/ws/a"] });
-    expect(outcome).toMatchObject({ ok: true, results: [], unreadableFiles: 1, scannedFiles: 0 });
+    // Binary content is skipped silently, not reported as "unreadable".
+    expect(outcome).toMatchObject({ ok: true, results: [], unreadableFiles: 0, skippedBinary: 1, scannedFiles: 0 });
+  });
+  it("skips known binary extensions without touching the filesystem", async () => {
+    const outcome = await searchInProject("/ws", lit("foo"), {
+      files: ["/ws/a.zip", "/ws/b.PNG", "/ws/doc.pdf", "/ws/font.woff2", "/ws/lib.dll"],
+    });
+    expect(statMock).not.toHaveBeenCalled();
+    expect(readTextFileMock).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ ok: true, skippedBinary: 5, scannedFiles: 0 });
+  });
+  it("reports each matching file as soon as it is scanned", async () => {
+    readTextFileMock.mockImplementation(async (path: string | URL) => (String(path).endsWith("b.ts") ? "none" : "foo"));
+    const streamed: string[] = [];
+    const outcome = await searchInProject("/ws", lit("foo"), {
+      files: ["/ws/c.ts", "/ws/b.ts", "/ws/a.ts"],
+      onFileResult: (result) => streamed.push(result.path),
+    });
+    expect(streamed.sort()).toEqual(["/ws/a.ts", "/ws/c.ts"]);
+    expect(outcome.ok && outcome.results.map((result) => result.path)).toEqual(["/ws/a.ts", "/ws/c.ts"]);
   });
   it("finishes when a file read never resolves", async () => {
     vi.useFakeTimers();

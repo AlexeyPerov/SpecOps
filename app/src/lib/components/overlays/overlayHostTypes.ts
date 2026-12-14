@@ -116,5 +116,16 @@ export interface OverlayHostBound {
   setProjectSearchHeight: (heightPx: number) => void;
   runProjectSearch: () => Promise<void>;
   replaceAllInProject: () => Promise<void>;
-  openProjectSearchResult: (path: string, line: number) => Promise<void>;
+  openProjectSearchResult: (
+    path: string,
+    match: ProjectSearchResultTarget,
+    options?: { focusEditor?: boolean },
+  ) => Promise<void>;
+}
+
+/** Where a clicked project-search result lands (1-based line/column). */
+export interface ProjectSearchResultTarget {
+  line: number;
+  column: number;
+  length: number;
 }

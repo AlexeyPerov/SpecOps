@@ -1,11 +1,12 @@
 import { EditorSelection, Text, type Compartment } from "@codemirror/state";
-import { RegExpCursor } from "@codemirror/search";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
+import { foldedRanges, unfoldEffect } from "@codemirror/language";
 import type { MatchInfo } from "../types/editor";
 import { createSearchHighlightExtension } from "./searchHighlight";
 import {
   buildReplaceAllChanges as buildQueryReplaceAllChanges,
   compileQueryInternal,
+  createQueryCursor,
   expandReplacement,
   findAllRangesInText,
   type SearchQuery,
@@ -196,25 +197,16 @@ export function findNextRange(
   if (!compiled) return null;
   try {
     // First pass: forward from `from` to end of document.
-    let cursor = new RegExpCursor(
-      doc,
-      compiled.source,
-      { ignoreCase: compiled.ignoreCase },
-      from,
-    );
+    let cursor = createQueryCursor(doc, compiled, from);
     if (!cursor.next().done) {
       return { from: cursor.value.from, to: cursor.value.to };
     }
-    // Wrap: search [0, from). `to` is exclusive — using `from - 1` skipped the
-    // last code unit and made a sole full-document match report "not found".
-    cursor = new RegExpCursor(
-      doc,
-      compiled.source,
-      { ignoreCase: compiled.ignoreCase },
-      0,
-      from,
-    );
-    if (!cursor.next().done) {
+    // Wrap: matches that start before `from`. The scan runs to the end of the
+    // line holding `from` (not to `from` itself) so a whole-word check sees the
+    // real character after a match that ends exactly at `from`.
+    const wrapEnd = from > 0 ? doc.lineAt(Math.min(from, doc.length)).to : 0;
+    cursor = createQueryCursor(doc, compiled, 0, wrapEnd);
+    if (!cursor.next().done && cursor.value.from < from) {
       return { from: cursor.value.from, to: cursor.value.to };
     }
   } catch {
@@ -232,28 +224,19 @@ export function findPreviousRange(
   const compiled = compileQueryInternal(query);
   if (!compiled) return null;
   try {
-    // Collect matches before `from`, then take the last one.
-    const cursor = new RegExpCursor(
-      doc,
-      compiled.source,
-      { ignoreCase: compiled.ignoreCase },
-      0,
-      from > 0 ? from : 0,
-    );
+    // Collect matches that start before `from`, then take the last one. Scan to
+    // the end of `from`'s line so whole-word checks see the following character.
+    const scanEnd = from > 0 ? doc.lineAt(Math.min(from, doc.length)).to : 0;
+    const cursor = createQueryCursor(doc, compiled, 0, scanEnd);
     let last: { from: number; to: number } | null = null;
     while (!cursor.next().done) {
       const v = cursor.value;
-      if (v.from < from) {
-        last = { from: v.from, to: v.to };
-      }
+      if (v.from >= from) break;
+      last = { from: v.from, to: v.to };
     }
     if (last) return last;
-    // Wrap: find the last match at/after `from` in the whole document.
-    const wrapCursor = new RegExpCursor(
-      doc,
-      compiled.source,
-      { ignoreCase: compiled.ignoreCase },
-    );
+    // Wrap: the last match in the whole document.
+    const wrapCursor = createQueryCursor(doc, compiled);
     while (!wrapCursor.next().done) {
       const v = wrapCursor.value;
       if (v.from >= from) {
@@ -266,18 +249,50 @@ export function findPreviousRange(
   }
 }
 
-export function editorFindNext(view: EditorView | undefined, query: SearchQuery): boolean {
+/**
+ * Scroll effect for a revealed match: keep the view still when the match is
+ * already on screen, otherwise centre it (a match pinned to the very top or
+ * bottom edge is easy to miss).
+ */
+export function revealRangeEffect(view: EditorView, from: number, to: number) {
+  const visible = view.visibleRanges.some((range) => from >= range.from && to <= range.to);
+  return EditorView.scrollIntoView(EditorSelection.range(from, to), {
+    y: visible ? "nearest" : "center",
+  });
+}
+
+function selectMatch(view: EditorView, range: { from: number; to: number }): void {
+  // A match hidden inside a collapsed fold would be selected but invisible.
+  const unfold: ReturnType<typeof unfoldEffect.of>[] = [];
+  foldedRanges(view.state).between(range.from, range.to, (from, to) => {
+    if (from < range.to && to > range.from) {
+      unfold.push(unfoldEffect.of({ from, to }));
+    }
+  });
+  view.dispatch({
+    selection: EditorSelection.range(range.from, range.to),
+    effects: [...unfold, revealRangeEffect(view, range.from, range.to)],
+    userEvent: "select.search",
+  });
+}
+
+export function editorFindNext(
+  view: EditorView | undefined,
+  query: SearchQuery,
+  options: { includeCurrent?: boolean } = {},
+): boolean {
   if (!view || !query.text) {
     return false;
   }
-  const range = findNextRange(view.state.doc, query, view.state.selection.main.to);
+  const sel = view.state.selection.main;
+  // Incremental (type-ahead) search keeps a match that starts at the current
+  // selection: after typing "f" selected the first "f", typing "o" must select
+  // "fo" in the same place, not jump to the next "fo".
+  const range = findNextRange(view.state.doc, query, options.includeCurrent ? sel.from : sel.to);
   if (!range) {
     return false;
   }
-  view.dispatch({
-    selection: EditorSelection.range(range.from, range.to),
-    scrollIntoView: true,
-  });
+  selectMatch(view, range);
   return true;
 }
 
@@ -289,10 +304,7 @@ export function editorFindPrevious(view: EditorView | undefined, query: SearchQu
   if (!range) {
     return false;
   }
-  view.dispatch({
-    selection: EditorSelection.range(range.from, range.to),
-    scrollIntoView: true,
-  });
+  selectMatch(view, range);
   return true;
 }
 
@@ -416,12 +428,7 @@ function matchAtRange(
   if (!compiled) return null;
   try {
     const lineStart = doc.lineAt(Math.min(from, doc.length)).from;
-    const cursor = new RegExpCursor(
-      doc,
-      compiled.source,
-      { ignoreCase: compiled.ignoreCase },
-      lineStart,
-    );
+    const cursor = createQueryCursor(doc, compiled, lineStart);
     while (!cursor.next().done) {
       const value = cursor.value;
       if (value.from === from && value.to === to) {

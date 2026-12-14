@@ -4,6 +4,8 @@ import { EditorView } from "@codemirror/view";
 import {
   buildReplaceAllChanges,
   countReplaceAllMatches,
+  editorFindNext,
+  editorFindPrevious,
   editorReplaceAll,
   editorReplaceCurrent,
   findNextMatchIndex,
@@ -150,5 +152,44 @@ describe("editorReplaceAll", () => {
     });
     expect(editorReplaceAll(view, query)).toBe(2);
     expect(view.state.doc.toString()).toBe("omega\nbeta omega");
+  });
+});
+
+describe("editor find navigation", () => {
+  let view: EditorView | null = null;
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+  });
+
+  function mount(doc: string, anchor = 0, head = anchor): EditorView {
+    view = new EditorView({ doc, parent: document.body, selection: EditorSelection.single(anchor, head) });
+    return view;
+  }
+
+  it("type-ahead keeps the match at the selection start instead of skipping it", () => {
+    const v = mount("xx foo fo foo", 0);
+    // Typing "f" selects the first "f".
+    expect(editorFindNext(v, createSearchQuery({ text: "f" }), { includeCurrent: true })).toBe(true);
+    expect(v.state.selection.main).toMatchObject({ from: 3, to: 4 });
+    // Typing "o" extends it in place: "fo" at 3, not the next "fo" at 7.
+    editorFindNext(v, createSearchQuery({ text: "fo" }), { includeCurrent: true });
+    expect(v.state.selection.main).toMatchObject({ from: 3, to: 5 });
+    editorFindNext(v, createSearchQuery({ text: "foo" }), { includeCurrent: true });
+    expect(v.state.selection.main).toMatchObject({ from: 3, to: 6 });
+    // Explicit Find Next still moves on.
+    editorFindNext(v, createSearchQuery({ text: "foo" }));
+    expect(v.state.selection.main).toMatchObject({ from: 10, to: 13 });
+  });
+
+  it("does not accept a whole-word match glued to the text after the wrap point", () => {
+    // Caret after "foo" inside "foofoo": the wrap scan used to stop at the
+    // caret and saw "foo" followed by nothing, i.e. a whole word.
+    const doc = Text.of(["foofoo"]);
+    const query = createSearchQuery({ text: "foo", wholeWord: true });
+    expect(findNextRange(doc, query, 3)).toBeNull();
+    const v = mount("foofoo foo", 3);
+    expect(editorFindPrevious(v, query)).toBe(true);
+    expect(v.state.selection.main).toMatchObject({ from: 7, to: 10 });
   });
 });

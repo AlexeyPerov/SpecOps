@@ -1,7 +1,7 @@
 import { Text } from "@codemirror/state";
 import { collectOpenableFolderFiles } from "./folderOpenableFiles";
 import { readTextFile, stat } from "@tauri-apps/plugin-fs";
-import { isImageFilePath } from "./fileContentKind";
+import { isKnownBinaryPath } from "./fileContentKind";
 import { mapWithConcurrency } from "./mapWithConcurrency";
 import {
   compileQueryInternal,
@@ -99,6 +99,11 @@ export interface ProjectSearchResult {
 export interface SearchInProjectOptions {
   /** Invoked once per file as it is scanned; return false to abort early. */
   onProgress?: (path: string) => boolean;
+  /**
+   * Invoked as soon as a file produces matches, so callers can show results
+   * while the scan continues. Files arrive in completion order.
+   */
+  onFileResult?: (result: ProjectSearchResult) => void;
   isCancelled?: () => boolean;
   /**
    * Precomputed openable-file list (e.g. workspace catalog snapshot).
@@ -119,10 +124,12 @@ export type ProjectSearchOutcome =
       truncated?: boolean;
       /** Number of files whose contents were actually read and scanned. */
       scannedFiles: number;
-      /** Files skipped because `stat` or `readTextFile` failed (permissions, gone, binary…). */
+      /** Files skipped because `stat` or `readTextFile` failed (permissions, gone…). */
       unreadableFiles: number;
       skippedLarge?: number;
       skippedUnreadable?: number;
+      /** Files skipped as binary (by extension or NUL bytes); not an error. */
+      skippedBinary?: number;
     }
   | { ok: false; reason: string };
 
@@ -164,6 +171,12 @@ export function computeFileMatches(
     });
   }
   return matches;
+}
+
+/** Stable result order: by path, case-insensitively, as a file tree lists it. */
+export function compareSearchResultPaths(a: { path: string }, b: { path: string }): number {
+  return a.path.localeCompare(b.path, undefined, { sensitivity: "base", numeric: true })
+    || a.path.localeCompare(b.path);
 }
 
 /** Total match count across all results. */
@@ -208,6 +221,7 @@ export async function searchInProject(
   let scannedFiles = 0;
   let skippedLarge = 0;
   let skippedUnreadable = 0;
+  let skippedBinary = 0;
 
   await mapWithConcurrency(files, PROJECT_SEARCH_CONCURRENCY, async (path) => {
     if (aborted || options.isCancelled?.()) {
@@ -217,9 +231,10 @@ export async function searchInProject(
       aborted = true;
       return;
     }
-    // Images are "openable" (they render in a preview pane) but are not text;
-    // decoding them as UTF-8 just produces garbage matches.
-    if (isImageFilePath(path)) {
+    // Images/PDFs are "openable" (they render in a preview pane) but are not
+    // text; decoding them, or archives/media, just produces garbage matches.
+    if (isKnownBinaryPath(path)) {
+      skippedBinary += 1;
       return;
     }
     try {
@@ -251,7 +266,7 @@ export async function searchInProject(
     }
     // Match the editor's LF/BOM normalization and avoid binary previews.
     if (content.includes("\0")) {
-      skippedUnreadable += 1;
+      skippedBinary += 1;
       return;
     }
     scannedFiles += 1;
@@ -270,15 +285,28 @@ export async function searchInProject(
       // Synchronous claim of the remaining budget before another worker can
       // read `totalMatches` — this is the only section where ordering matters,
       // and it contains no await.
-      results.push({ path, matches: matches.slice(0, remaining) });
+      const result = { path, matches: matches.slice(0, remaining) };
+      results.push(result);
       totalMatches += remaining;
       truncated = true;
       aborted = true;
+      options.onFileResult?.(result);
       return;
     }
-    results.push({ path, matches });
+    const result = { path, matches };
+    results.push(result);
     totalMatches += matches.length;
+    options.onFileResult?.(result);
   });
-  results.sort((a, b) => a.path.localeCompare(b.path));
-  return { ok: true, results, truncated, scannedFiles, unreadableFiles: skippedUnreadable, skippedLarge, skippedUnreadable };
+  results.sort(compareSearchResultPaths);
+  return {
+    ok: true,
+    results,
+    truncated,
+    scannedFiles,
+    unreadableFiles: skippedUnreadable,
+    skippedLarge,
+    skippedUnreadable,
+    skippedBinary,
+  };
 }

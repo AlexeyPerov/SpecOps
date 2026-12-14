@@ -35,7 +35,8 @@ export const appHandlers: CommandHandlerMap = {
     appState.cycleTheme();
   },
   "app.toggleFindReplace": ({ getEditorTools }) => {
-    getEditorTools().toggle("find");
+    // Find opens or re-focuses (re-seeding from the selection); Escape closes.
+    getEditorTools().openOrFocusFind();
   },
   "app.toggleGoTo": ({ getEditorTools }) => {
     getEditorTools().toggle("go-to");

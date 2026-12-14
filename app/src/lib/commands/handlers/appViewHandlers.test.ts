@@ -483,14 +483,51 @@ describe("app shell toggle commands", () => {
     expect(snapshot.theme.manualTheme).toEqual({ kind: "builtin", id: "light-blue" });
   });
 
-  it("app.toggleFindReplace toggles find/replace panel state", () => {
+  it("app.toggleFindReplace opens find, then re-focuses it instead of closing", () => {
     const { context, editorTools } = createCommandContext();
     expect(editorTools.getSnapshot().activeTool).toBe(null);
 
     dispatchCommand("app.toggleFindReplace", context);
     expect(editorTools.getSnapshot().activeTool).toBe("find");
+    const nonce = editorTools.getSnapshot().findRequest.nonce;
 
     dispatchCommand("app.toggleFindReplace", context);
+    expect(editorTools.getSnapshot().activeTool).toBe("find");
+    expect(editorTools.getSnapshot().findRequest).toEqual({ kind: "focus", nonce: nonce + 1 });
+  });
+
+  it("edit.findNext / edit.findPrevious step through the open find panel", () => {
+    const { context, editorTools } = createCommandContext();
+    dispatchCommand("app.toggleFindReplace", context);
+    const nonce = editorTools.getSnapshot().findRequest.nonce;
+
+    dispatchCommand("edit.findNext", context);
+    expect(editorTools.getSnapshot().findRequest).toEqual({ kind: "next", nonce: nonce + 1 });
+    dispatchCommand("edit.findPrevious", context);
+    expect(editorTools.getSnapshot().findRequest).toEqual({ kind: "previous", nonce: nonce + 2 });
+  });
+
+  it("edit.findNext with the panel closed reuses the last query, or opens find when empty", () => {
+    const findNext = vi.fn(() => false);
+    const findPrevious = vi.fn(() => true);
+    const { context, editorTools, notify } = createCommandContext({
+      editorRunner: { findNext, findPrevious } as unknown as EditorCommandRunner,
+    });
+
+    dispatchCommand("edit.findNext", context);
+    expect(editorTools.getSnapshot().activeTool).toBe("find");
+    expect(findNext).not.toHaveBeenCalled();
+
+    editorTools.setFindQuery("needle");
+    editorTools.setFindWholeWord(true);
+    editorTools.close();
+    dispatchCommand("edit.findNext", context);
+    expect(findNext).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "needle", wholeWord: true }),
+    );
+    expect(notify).toHaveBeenCalledWith('No results for "needle".');
+    dispatchCommand("edit.findPrevious", context);
+    expect(findPrevious).toHaveBeenCalledTimes(1);
     expect(editorTools.getSnapshot().activeTool).toBe(null);
   });
 
@@ -920,6 +957,8 @@ describe("command dispatch coverage", () => {
       "edit.moveLineDown",
       "edit.duplicateLine",
       "edit.joinLines",
+      "edit.findNext",
+      "edit.findPrevious",
       "edit.selectNextOccurrence",
       "edit.selectAllOccurrences",
       "edit.skipOccurrence",

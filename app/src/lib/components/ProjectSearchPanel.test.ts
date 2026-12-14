@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import ProjectSearchPanel from "./ProjectSearchPanel.svelte";
+import ProjectSearchPanelHarness from "./ProjectSearchPanel.harness.svelte";
 import { mountComponent } from "./_testComponentMount";
 
 describe("workspace search panel", () => {
@@ -16,10 +17,10 @@ describe("workspace search panel", () => {
     host.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(onRunSearch).toHaveBeenCalledOnce();
   });
-  it("explains submission and scope before the first search", () => {
+  it("explains search-as-you-type and scope before the first search", () => {
     const { host } = mountComponent(ProjectSearchPanel, { workspaceRoot: "/ws" });
-    expect(host.textContent).toContain("press Enter or Search");
-    expect(host.textContent).toContain("Saved text files");
+    expect(host.textContent).toContain("Type to search saved files");
+    expect(host.textContent).toContain("Skips hidden files, binary files");
   });
   it("highlights a match far into a long line and displays a relative file path", () => {
     const { host } = mountComponent(ProjectSearchPanel, {
@@ -27,8 +28,71 @@ describe("workspace search panel", () => {
         from: 2000, to: 2006, column: 2001, line: 1, length: 6, lineText: "x".repeat(2000) + "needle suffix",
       }] }],
     });
-    expect(host.querySelector(".ps-file-path")?.textContent).toBe("src/a.ts");
+    expect(host.querySelector(".ps-file-name")?.textContent).toBe("a.ts");
+    expect(host.querySelector(".ps-file-dir")?.textContent).toBe("src");
     expect(host.querySelector("mark")?.textContent).toBe("needle");
     expect(host.querySelector(".ps-match-text")!.textContent!.length).toBeLessThan(200);
+  });
+
+  const match = (line: number, column: number, text: string) => ({
+    line, column, length: 3, lineText: text, from: line * 100 + column, to: line * 100 + column + 3,
+  });
+  const twoFiles = [
+    { path: "/ws/src/a.ts", matches: [match(1, 1, "foo a"), match(4, 3, "x foo")] },
+    { path: "/ws/b.ts", matches: [match(2, 1, "foo b")] },
+  ];
+
+  it("opens a clicked match at its column, keeping focus in the list", () => {
+    const onOpenResult = vi.fn();
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo", results: twoFiles, onOpenResult,
+    });
+    const matches = host.querySelectorAll<HTMLButtonElement>(".ps-match");
+    matches[1]!.click();
+    expect(onOpenResult).toHaveBeenCalledWith("/ws/src/a.ts", { line: 4, column: 3, length: 3 }, { focusEditor: false });
+  });
+
+  it("navigates results with the arrow keys and opens with Enter", async () => {
+    const onOpenResult = vi.fn();
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo", results: twoFiles, onOpenResult,
+    });
+    await tick();
+    const input = host.querySelector<HTMLInputElement>("input")!;
+    input.focus();
+    const key = (key: string) => (document.activeElement as HTMLElement).dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+    key("ArrowDown");
+    expect((document.activeElement as HTMLElement).dataset.psRow).toBe("file");
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(document.activeElement?.textContent).toContain("x foo");
+    key("Enter");
+    expect(onOpenResult).toHaveBeenCalledWith("/ws/src/a.ts", { line: 4, column: 3, length: 3 }, { focusEditor: true });
+    // Left from a match goes to its file; Left again collapses it.
+    key("ArrowLeft");
+    expect((document.activeElement as HTMLElement).dataset.psFile).toBe("/ws/src/a.ts");
+    key("ArrowLeft");
+    await tick();
+    expect(host.querySelectorAll(".ps-match")).toHaveLength(1);
+    key("ArrowUp");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("keeps collapsed files collapsed while more results stream in", async () => {
+    let setResults: (next: typeof twoFiles) => void = () => {};
+    const { host } = mountComponent(ProjectSearchPanelHarness, {
+      initialResults: [twoFiles[0]!],
+      expose: (setter: (next: typeof twoFiles) => void) => { setResults = setter; },
+    });
+    await tick();
+    host.querySelector<HTMLButtonElement>(".ps-file")!.click();
+    await tick();
+    expect(host.querySelectorAll(".ps-match")).toHaveLength(0);
+    setResults(twoFiles);
+    await tick();
+    // a.ts stays collapsed; only b.ts's match is shown.
+    expect(host.querySelectorAll(".ps-match")).toHaveLength(1);
   });
 });

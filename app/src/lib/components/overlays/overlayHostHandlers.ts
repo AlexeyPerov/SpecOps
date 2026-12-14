@@ -20,9 +20,11 @@ import type { EditorToolController } from "../../editor/editorToolController";
 import type { EditorWorkbenchRuntime } from "../../editor/editorWorkbenchRuntime";
 import type { WorkspaceFileCatalogRegistry } from "../../services/workspaceFileCatalogRegistry";
 import {
+  compareSearchResultPaths,
   searchInProject,
   totalMatchCount,
   MAX_SEARCH_TOTAL_MATCHES,
+  type ProjectSearchMatch,
   type ProjectSearchResult,
 } from "../../services/projectSearch";
 import { replaceInProjectFile } from "../../services/projectFileOps";
@@ -112,6 +114,9 @@ export interface OverlayHostHandlersDeps {
   setBookmarkListOpen: (open: boolean) => void;
 }
 
+/** Minimum delay between streamed result-list updates during a scan. */
+const PUBLISH_INTERVAL_MS = 150;
+
 export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
   // -----------------------------------------------------------------------
   // Project search
@@ -170,22 +175,54 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       const paths = snapshot?.entries.map(entry => entry.absolutePath);
       const directorySuffix = snapshot?.partialErrors.length
         ? `, ${snapshot.partialErrors.length} folders unreadable` : "";
+      const totalLabel = paths ? `/${paths.length}` : "";
       let scannedCount = 0;
       let lastProgress = 0;
-      deps.setProjectSearchStatus(`Searching… 0/${paths?.length ?? "?"} files`);
-      const outcome = await searchInProject(root, query, {
-        files: paths,
-        isCancelled: () => !isCurrent(),
-        onProgress: () => {
-          if (!isCurrent()) return false;
-          scannedCount += 1;
-          if (scannedCount % 200 === 0 || Date.now() - lastProgress > 100) {
-            lastProgress = Date.now();
-            deps.setProjectSearchStatus(`Searching… ${scannedCount} files`);
-          }
-          return isCurrent();
-        },
-      });
+      // Results stream in as files finish (completion order), re-sorted and
+      // published at most every PUBLISH_INTERVAL_MS so a broad query does not
+      // re-render the list per file. The first hit shows immediately.
+      const streamed: ProjectSearchResult[] = [];
+      let streamedMatches = 0;
+      let publishTimer: ReturnType<typeof setTimeout> | undefined;
+      const progressLabel = () => {
+        const found = streamedMatches > 0
+          ? ` · ${streamedMatches} result${streamedMatches === 1 ? "" : "s"} in ${streamed.length} file${streamed.length === 1 ? "" : "s"}`
+          : "";
+        return `Searching… ${scannedCount}${totalLabel} files${found}`;
+      };
+      const publish = () => {
+        publishTimer = undefined;
+        if (!isCurrent()) return;
+        deps.setProjectSearchResults([...streamed].sort(compareSearchResultPaths));
+        deps.setProjectSearchStatus(progressLabel());
+      };
+      deps.setProjectSearchStatus(`Searching… 0${totalLabel} files`);
+      let outcome: Awaited<ReturnType<typeof searchInProject>>;
+      try {
+        outcome = await searchInProject(root, query, {
+          files: paths,
+          isCancelled: () => !isCurrent(),
+          onProgress: () => {
+            if (!isCurrent()) return false;
+            scannedCount += 1;
+            if (scannedCount % 200 === 0 || Date.now() - lastProgress > 100) {
+              lastProgress = Date.now();
+              deps.setProjectSearchStatus(progressLabel());
+            }
+            return isCurrent();
+          },
+          onFileResult: (result) => {
+            if (!isCurrent()) return;
+            streamed.push(result);
+            streamedMatches += result.matches.length;
+            if (publishTimer === undefined) {
+              publishTimer = setTimeout(publish, streamed.length === 1 ? 0 : PUBLISH_INTERVAL_MS);
+            }
+          },
+        });
+      } finally {
+        clearTimeout(publishTimer);
+      }
       if (!isCurrent()) {
         return;
       }
@@ -200,12 +237,12 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       const matches = totalMatchCount(results);
       const unreadableSuffix =
         outcome.unreadableFiles > 0 ? `, ${outcome.unreadableFiles} unreadable` : "";
-      const largeSuffix = outcome.skippedLarge ? `, ${outcome.skippedLarge} oversized skipped` : "";
+      const largeSuffix = outcome.skippedLarge ? `, ${outcome.skippedLarge} over 4 MB skipped` : "";
       deps.setProjectSearchStatus(
         matches === 0
-          ? `No results (${outcome.scannedFiles} files scanned${unreadableSuffix}${largeSuffix}${directorySuffix})`
+          ? `No results in ${outcome.scannedFiles} file${outcome.scannedFiles === 1 ? "" : "s"}${unreadableSuffix}${largeSuffix}${directorySuffix}`
           : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${
-              outcome.truncated ? " (capped — refine the search to see all matches)" : ""
+              outcome.truncated ? " (limit reached — refine the search to see all matches)" : ""
             }${unreadableSuffix}${largeSuffix}${directorySuffix}`,
       );
     } catch (error: unknown) {
@@ -344,13 +381,32 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     }
   }
 
-  async function openProjectSearchResult(path: string, line: number): Promise<void> {
+  /**
+   * Open a result and select the matched text (not just the line start), so
+   * the hit is visible and ready to edit. Markdown files shown as a rendered
+   * preview switch to the editor, as heading jumps do: the match cannot be
+   * selected inside rendered HTML.
+   */
+  async function openProjectSearchResult(
+    path: string,
+    match: Pick<ProjectSearchMatch, "line" | "column" | "length">,
+    options: { focusEditor?: boolean } = {},
+  ): Promise<void> {
     await deps.openAndActivatePath(path);
-    if (line > 0) {
-      // Wait for Svelte to flush the open-pipeline DOM update so the new
-      // editor runner is installed before goToLine runs (pre-L14 behavior).
+    if (match.line <= 0) {
+      return;
+    }
+    // Wait for Svelte to flush the open-pipeline DOM update so the new
+    // editor runner is installed before goToLine runs (pre-L14 behavior).
+    await tick();
+    if (deps.getActiveDocumentMarkdownViewMode() === "preview") {
+      deps.setMarkdownViewMode("edit");
       await tick();
-      deps.getEditorWorkbench().getActiveRunner()?.goToLine(line);
+    }
+    const workbench = deps.getEditorWorkbench();
+    workbench.getActiveRunner()?.goToLine(match.line, match.column, match.length);
+    if (options.focusEditor) {
+      workbench.getActiveHost()?.focus();
     }
   }
 
@@ -358,7 +414,10 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
   // Quick open
   // -----------------------------------------------------------------------
 
-  async function handleQuickOpenSelect(path: string): Promise<void> {
+  async function handleQuickOpenSelect(
+    path: string,
+    location: { line: number | null; column: number | null } = { line: null, column: null },
+  ): Promise<void> {
     const targetPaneId = deps.getQuickOpenOpenerPaneId() ?? deps.getEditorLayoutActivePaneId();
     const result = await openActivePathInPane(path, deps.getCurrentWindowId(), targetPaneId);
     deps.notify(describeOpenActivePathResult(result));
@@ -367,6 +426,17 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       return;
     }
     deps.setQuickOpenOpen(false);
+    if (location.line !== null) {
+      // `file:line[:column]` — wait for the editor runner, then jump.
+      await tick();
+      if (deps.getActiveDocumentMarkdownViewMode() === "preview") {
+        deps.setMarkdownViewMode("edit");
+        await tick();
+      }
+      const workbench = deps.getEditorWorkbench();
+      workbench.getActiveRunner()?.goToLine(location.line, location.column ?? undefined);
+      workbench.getActiveHost()?.focus();
+    }
   }
 
   // -----------------------------------------------------------------------

@@ -27,6 +27,53 @@ export function isImageFilePath(filePath: string): boolean {
   return IMAGE_EXTENSIONS.some((extension) => lower.endsWith(extension));
 }
 
+/**
+ * Extensions whose content is never text. Skipped before any `stat`/read so
+ * the scan does not spend IPC round trips decoding archives, media or build
+ * output. Anything else is sniffed (NUL bytes) after reading.
+ */
+const BINARY_EXTENSIONS = new Set([
+  // archives / packages
+  "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar", "jar", "war", "apk", "aab", "ipa",
+  "dmg", "iso", "pkg", "deb", "rpm", "msi", "nupkg", "unitypackage",
+  // executables / objects / bytecode
+  "exe", "dll", "so", "dylib", "a", "lib", "o", "obj", "pdb", "class", "pyc", "pyo", "wasm",
+  "bin", "dat", "node",
+  // media
+  "mp3", "wav", "ogg", "flac", "aac", "m4a", "aiff", "mp4", "m4v", "mov", "avi", "mkv", "webm",
+  "wmv", "flv",
+  // images / textures not handled by the image preview
+  "tga", "dds", "ktx", "ktx2", "hdr", "exr", "tif", "tiff", "psd", "psb", "xcf", "raw",
+  // fonts
+  "ttf", "otf", "woff", "woff2", "eot",
+  // documents / databases
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "key", "numbers", "pages",
+  "sqlite", "sqlite3", "db", "mdb",
+  // 3D / design assets
+  "fbx", "blend", "3ds", "max", "glb", "sketch", "fig",
+]);
+
+/** True when a path's extension marks it as non-text content (never scanned for text). */
+export function isKnownBinaryPath(path: string): boolean {
+  if (isImageFilePath(path) || isPdfFilePath(path)) {
+    return true;
+  }
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const name = path.slice(slash + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && BINARY_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * Workspace file catalog eligibility (Quick Open, Find in Project): every file
+ * the editor or a preview can open. Text is detected from content when opened,
+ * so there is no extension allow-list — only known binary formats without a
+ * preview are left out.
+ */
+export function isCatalogFilePath(path: string): boolean {
+  return isImageFilePath(path) || isPdfFilePath(path) || !isKnownBinaryPath(path);
+}
+
 export function isBinaryBytes(bytes: Uint8Array): boolean {
   const sample = bytes.subarray(0, Math.min(bytes.length, BINARY_SAMPLE_BYTES));
   if (sample.length === 0) {

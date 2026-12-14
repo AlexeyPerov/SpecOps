@@ -6,6 +6,8 @@ export type AppCommandId =
   | "app.newWindow"
   | "app.quit"
   | "app.toggleFindReplace"
+  | "edit.findNext"
+  | "edit.findPrevious"
   | "app.toggleGoTo"
   | "app.findInProject"
   | "app.replaceInProject"

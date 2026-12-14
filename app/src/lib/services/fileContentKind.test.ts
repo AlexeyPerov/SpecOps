@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   inferFileContentKind,
   isBinaryBytes,
+  isCatalogFilePath,
+  isKnownBinaryPath,
   isImageFilePath,
   sniffImageFilePath,
 } from "./fileContentKind";
@@ -53,5 +55,23 @@ describe("inferFileContentKind", () => {
   it("classifies UTF-8 text", () => {
     const bytes = new TextEncoder().encode("# heading");
     expect(inferFileContentKind("/tmp/readme", bytes)).toBe("text");
+  });
+});
+
+describe("isKnownBinaryPath / isCatalogFilePath", () => {
+  it("flags archives, media, fonts and previews as non-text", () => {
+    for (const path of ["/a/b.zip", "/a/b.MP4", "/a/b.woff2", "/a/b.dll", "/a/b.png", "/a/b.pdf"]) {
+      expect(isKnownBinaryPath(path)).toBe(true);
+    }
+    for (const path of ["/a/b.java", "/a/Makefile", "/a/.env.example", "/a/b.meta", "/a.zip/readme"]) {
+      expect(isKnownBinaryPath(path)).toBe(false);
+    }
+  });
+
+  it("keeps previewable images and PDFs in the catalog", () => {
+    expect(isCatalogFilePath("/a/b.png")).toBe(true);
+    expect(isCatalogFilePath("/a/b.pdf")).toBe(true);
+    expect(isCatalogFilePath("/a/b.swift")).toBe(true);
+    expect(isCatalogFilePath("/a/b.zip")).toBe(false);
   });
 });

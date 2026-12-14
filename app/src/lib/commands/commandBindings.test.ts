@@ -72,6 +72,50 @@ describe("commandBindings", () => {
     expect(binding).toBe("Cmd+S");
   });
 
+  it("records the physical key when the character differs", () => {
+    const record = (init: KeyboardEventInit) =>
+      keyboardEventToBinding(new KeyboardEvent("keydown", init));
+    let restore = mockNavigatorPlatform("MacIntel");
+    try {
+      // Option changes the character on macOS (values measured in WebKit).
+      expect(record({ key: "π", code: "KeyP", metaKey: true, altKey: true })).toBe("Cmd+Alt+P");
+      expect(record({ key: "“", code: "BracketLeft", metaKey: true, altKey: true })).toBe(
+        "Cmd+Alt+[",
+      );
+      expect(record({ key: "¡", code: "Digit1", metaKey: true, altKey: true })).toBe("Cmd+Alt+1");
+      // Non-Latin layout.
+      expect(record({ key: "я", code: "KeyZ", metaKey: true })).toBe("Cmd+Z");
+      // Latin letters keep the layout's letter (AZERTY: A sits on the US Q key).
+      expect(record({ key: "a", code: "KeyQ", metaKey: true })).toBe("Cmd+A");
+    } finally {
+      restore();
+    }
+    restore = mockNavigatorPlatform("Win32");
+    try {
+      expect(record({ key: "{", code: "BracketLeft", ctrlKey: true, shiftKey: true })).toBe(
+        "Ctrl+Shift+[",
+      );
+      // Ctrl+Alt is AltGr on Windows: keep the typed character.
+      expect(record({ key: "@", code: "KeyQ", ctrlKey: true, altKey: true })).toBe("Ctrl+Alt+@");
+    } finally {
+      restore();
+    }
+  });
+
+  it("finds conflicts for recorded Option chords", () => {
+    const restore = mockNavigatorPlatform("MacIntel");
+    let recorded: string | null;
+    try {
+      recorded = keyboardEventToBinding(
+        new KeyboardEvent("keydown", { key: "π", code: "KeyP", metaKey: true, altKey: true }),
+      );
+    } finally {
+      restore();
+    }
+    const merged = mergeCommandDefinitionsWithOverrides(commandDefinitions, {});
+    expect(findKeymapConflict(merged, "file.new", recorded ?? "", "mac")).toBe("workspace.switch");
+  });
+
   it("normalizes persisted override records", () => {
     expect(
       normalizeCommandBindingOverrides({

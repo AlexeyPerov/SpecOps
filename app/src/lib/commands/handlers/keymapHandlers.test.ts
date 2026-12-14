@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiskFingerprint } from "../../domain/contracts";
 import { appState } from "../../state/appState";
-import { keyboardEvent } from "../../test/helpers";
+import { keyboardEvent, mockNavigatorPlatform } from "../../test/helpers";
 
 vi.mock("@tauri-apps/api/menu", () => ({
   Menu: { new: vi.fn() },
@@ -358,9 +358,91 @@ describe("keymapCommandForEvent", () => {
   });
 
   it("maps Meta+Shift+] to tab.next", () => {
+    // WebKit on macOS reports Cmd+Shift+] as "]": with Cmd held, Shift does
+    // not change the character.
     expect(
-      keymapCommandForEvent(keyboardEvent({ key: "]", metaKey: true, shiftKey: true })),
+      keymapCommandForEvent(
+        keyboardEvent({ key: "]", code: "BracketRight", metaKey: true, shiftKey: true }),
+      ),
     ).toBe("tab.next");
+  });
+
+  // The key values below are what WebKit reports on macOS (measured with the
+  // ABC layout) and Chromium on Windows.
+  it("resolves macOS Option chords by their physical key", () => {
+    const optionChords: Array<[string, string, string]> = [
+      ["π", "KeyP", "workspace.switch"],
+      ["ß", "KeyS", "file.saveAs"],
+      ["∂", "KeyD", "edit.duplicateLine"],
+      ["≥", "Period", "edit.toggleFold"],
+      ["“", "BracketLeft", "edit.fold"],
+      ["‘", "BracketRight", "edit.unfold"],
+      ["Ω", "KeyZ", "view.toggleWrap"],
+      ["¡", "Digit1", "view.focusPane1"],
+      ["™", "Digit2", "view.focusPane2"],
+      ["£", "Digit3", "view.focusPane3"],
+      ["¢", "Digit4", "view.focusPane4"],
+    ];
+    for (const [key, code, commandId] of optionChords) {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key, code, metaKey: true, altKey: true })),
+        `Cmd+Alt+${code}`,
+      ).toBe(commandId);
+    }
+  });
+
+  it("resolves Ctrl+Shift punctuation by its physical key", () => {
+    expect(
+      keymapCommandForEvent(
+        keyboardEvent({ key: "{", code: "BracketLeft", ctrlKey: true, shiftKey: true }),
+      ),
+    ).toBe("edit.fold");
+    expect(
+      keymapCommandForEvent(
+        keyboardEvent({ key: "}", code: "BracketRight", ctrlKey: true, shiftKey: true }),
+      ),
+    ).toBe("edit.unfold");
+    expect(
+      keymapCommandForEvent(
+        keyboardEvent({ key: "<", code: "Comma", ctrlKey: true, shiftKey: true }),
+      ),
+    ).toBe("app.toggleThemePane");
+  });
+
+  it("resolves non-Latin layouts by physical key", () => {
+    expect(keymapCommandForEvent(keyboardEvent({ key: "я", code: "KeyZ", metaKey: true }))).toBe(
+      "edit.undo",
+    );
+  });
+
+  it("prefers the layout's own letter over the physical key", () => {
+    // QWERTZ: the key labelled Z sits where US layouts have Y.
+    expect(keymapCommandForEvent(keyboardEvent({ key: "z", code: "KeyY", ctrlKey: true }))).toBe(
+      "edit.undo",
+    );
+  });
+
+  it("uses the physical key only for Cmd, Ctrl or Alt chords", () => {
+    expect(
+      keymapCommandForEvent(keyboardEvent({ key: "!", code: "Digit1", shiftKey: true })),
+    ).toBeNull();
+    expect(keymapCommandForEvent(keyboardEvent({ key: "π", code: "KeyP" }))).toBeNull();
+  });
+
+  it("treats Ctrl+Alt as AltGr on Windows", () => {
+    const altGrTilde = keyboardEvent({ key: "~", code: "Digit1", ctrlKey: true, altKey: true });
+    let restore = mockNavigatorPlatform("Win32");
+    try {
+      expect(keymapCommandForEvent(altGrTilde)).toBeNull();
+    } finally {
+      restore();
+    }
+    restore = mockNavigatorPlatform("MacIntel");
+    try {
+      expect(keymapCommandForEvent(altGrTilde)).toBe("view.focusPane1");
+    } finally {
+      restore();
+    }
   });
 
   it("returns null for unknown combos", () => {

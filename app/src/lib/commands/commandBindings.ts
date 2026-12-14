@@ -4,7 +4,7 @@ import type {
   CommandBindingOverrides,
   CommandDefinition,
 } from "../domain/contracts";
-import { isMacOs } from "../services/platform";
+import { isMacOs, isWindows } from "../services/platform";
 
 export type { CommandBindingOverrides };
 
@@ -27,6 +27,57 @@ const KEYMAP_TOKEN_TO_BINDING_KEY: Record<string, string> = {
 };
 
 const MODIFIER_ONLY_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);
+
+/** US-layout character of each printable physical key that is not a letter or digit. */
+const PHYSICAL_PUNCTUATION_KEYS: Record<string, string> = {
+  Backquote: "`",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+};
+
+/** Lowercase US-layout character printed on the physical key `code`, or null. */
+function physicalKeyCharacter(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) {
+    return code.slice(3).toLowerCase();
+  }
+  if (/^Digit[0-9]$/.test(code)) {
+    return code.slice(5);
+  }
+  return PHYSICAL_PUNCTUATION_KEYS[code] ?? null;
+}
+
+/**
+ * The physical key of a Cmd / Ctrl / Alt chord, as the lowercase US-layout
+ * character bindings use, for when `event.key` is a different character:
+ * - Option changes the character on macOS even with Cmd held: Cmd+Alt+P
+ *   arrives as "π", Cmd+Alt+[ as "“", Cmd+Alt+1 as "¡".
+ * - With Ctrl, Shift is applied: Ctrl+Shift+[ arrives as "{", Ctrl+Shift+, as "<".
+ * - Non-Latin layouts report their own letters (Cmd+Я on a Russian layout).
+ * Read from `event.code`, which always names the physical key (`keyCode` does
+ * not: macOS reports Cmd+Alt+N with the backtick key's code). Null for chords
+ * without Cmd, Ctrl or Alt, for named keys (arrows, F-keys, Tab), and for
+ * Ctrl+Alt on Windows, where it is AltGr and types characters.
+ */
+export function chordPhysicalKey(event: KeyboardEvent): string | null {
+  if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+    return null;
+  }
+  if (event.ctrlKey && event.altKey && !event.metaKey && isWindows()) {
+    return null;
+  }
+  if (event.key.length !== 1 && event.key !== "Dead" && event.key !== "Unidentified") {
+    return null;
+  }
+  return physicalKeyCharacter(event.code ?? "");
+}
 
 export function bindingToKeymapToken(binding: string, platform: "mac" | "windows"): string | null {
   if (binding === "none") {
@@ -184,7 +235,13 @@ function formatBindingKeyFromKeyboard(key: string): string | null {
 }
 
 export function keyboardEventToBinding(event: KeyboardEvent): string | null {
-  const keyPart = formatBindingKeyFromKeyboard(event.key);
+  // Record the physical key ("Cmd+Alt+P", not "Cmd+Alt+π"; "Ctrl+Shift+[", not
+  // "Ctrl+Shift+{"), so recorded bindings read like the defaults and conflict
+  // checks compare like with like. Letters keep the layout's own letter, so
+  // AZERTY or Dvorak users record the key they pressed.
+  const physical = chordPhysicalKey(event);
+  const key = physical && !/^[a-z]$/i.test(event.key) ? physical : event.key;
+  const keyPart = formatBindingKeyFromKeyboard(key);
   if (!keyPart) {
     return null;
   }

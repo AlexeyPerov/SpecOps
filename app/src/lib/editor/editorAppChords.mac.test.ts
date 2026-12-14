@@ -30,7 +30,7 @@ describe("app chords in the editor (macOS keys)", () => {
     // Cmd-A is CodeMirror's select-all only in its macOS keymap.
     const harness = mountChordHarness({ doc: "abc" });
     try {
-      harness.press({ key: "a", keyCode: 65, metaKey: true });
+      harness.press({ key: "a", code: "KeyA", keyCode: 65, metaKey: true });
       expect(harness.view.state.selection.main.from).toBe(0);
       expect(harness.view.state.selection.main.to).toBe(3);
     } finally {
@@ -38,49 +38,72 @@ describe("app chords in the editor (macOS keys)", () => {
     }
   });
 
-  // WebKit reports Cmd and Ctrl chords with the unmodified character, so
-  // Cmd+Alt+[ arrives as key "[" and Cmd+Shift+Z as "Z".
+  // Key values are what WebKit reports on macOS (measured with the ABC
+  // layout): with Cmd held Shift does not change the character (Cmd+Shift+Z
+  // is "z"), but Option does (Cmd+Alt+[ is "“"); with Ctrl held the
+  // unmodified character is reported (Ctrl+Alt+[ is "[").
   defineOverlappingChordTests(
     {
-      undo: { init: { key: "z", keyCode: KEY_CODES.z, metaKey: true }, command: "edit.undo" },
+      undo: {
+        init: { key: "z", code: "KeyZ", keyCode: KEY_CODES.z, metaKey: true },
+        command: "edit.undo",
+      },
       redo: {
-        init: { key: "Z", keyCode: KEY_CODES.z, metaKey: true, shiftKey: true },
+        init: { key: "z", code: "KeyZ", keyCode: KEY_CODES.z, metaKey: true, shiftKey: true },
         command: "edit.redo",
       },
       indent: {
-        init: { key: "]", keyCode: KEY_CODES["]"], metaKey: true },
+        init: { key: "]", code: "BracketRight", keyCode: KEY_CODES["]"], metaKey: true },
         command: "edit.indent",
       },
       outdent: {
-        init: { key: "[", keyCode: KEY_CODES["["], metaKey: true },
+        init: { key: "[", code: "BracketLeft", keyCode: KEY_CODES["["], metaKey: true },
         command: "edit.outdent",
       },
       moveLineUp: {
-        init: { key: "ArrowUp", keyCode: KEY_CODES.ArrowUp, altKey: true },
+        init: { key: "ArrowUp", code: "ArrowUp", keyCode: KEY_CODES.ArrowUp, altKey: true },
         command: "edit.moveLineUp",
       },
       moveLineDown: {
-        init: { key: "ArrowDown", keyCode: KEY_CODES.ArrowDown, altKey: true },
+        init: { key: "ArrowDown", code: "ArrowDown", keyCode: KEY_CODES.ArrowDown, altKey: true },
         command: "edit.moveLineDown",
       },
       fold: {
-        init: { key: "[", keyCode: KEY_CODES["["], metaKey: true, altKey: true },
+        init: {
+          key: "“",
+          code: "BracketLeft",
+          keyCode: KEY_CODES["["],
+          metaKey: true,
+          altKey: true,
+        },
         command: "edit.fold",
       },
       unfold: {
-        init: { key: "]", keyCode: KEY_CODES["]"], metaKey: true, altKey: true },
+        init: {
+          key: "‘",
+          code: "BracketRight",
+          keyCode: KEY_CODES["]"],
+          metaKey: true,
+          altKey: true,
+        },
         command: "edit.unfold",
       },
       foldAll: {
-        init: { key: "[", keyCode: KEY_CODES["["], ctrlKey: true, altKey: true },
+        init: { key: "[", code: "BracketLeft", keyCode: KEY_CODES["["], ctrlKey: true, altKey: true },
         command: "edit.foldAll",
       },
       unfoldAll: {
-        init: { key: "]", keyCode: KEY_CODES["]"], ctrlKey: true, altKey: true },
+        init: {
+          key: "]",
+          code: "BracketRight",
+          keyCode: KEY_CODES["]"],
+          ctrlKey: true,
+          altKey: true,
+        },
         command: "edit.unfoldAll",
       },
       triggerCompletion: {
-        init: { key: " ", keyCode: KEY_CODES[" "], ctrlKey: true },
+        init: { key: " ", code: "Space", keyCode: KEY_CODES[" "], ctrlKey: true },
         command: "edit.triggerCompletion",
       },
     },

@@ -40,6 +40,8 @@ export function mockNavigatorPlatform(platform: string): () => void {
 
 export function keyboardEvent(partial: {
   key: string;
+  /** Physical key (`KeyboardEvent.code`); empty when omitted. */
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
@@ -48,6 +50,7 @@ export function keyboardEvent(partial: {
 }): KeyboardEvent {
   return {
     key: partial.key,
+    code: partial.code ?? "",
     metaKey: partial.metaKey ?? false,
     ctrlKey: partial.ctrlKey ?? false,
     shiftKey: partial.shiftKey ?? false,

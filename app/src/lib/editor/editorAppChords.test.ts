@@ -29,45 +29,68 @@ const dispatched = () => vi.mocked(dispatchMenuCommand);
 describe("app chords in the editor (Windows/Linux keys)", () => {
   defineOverlappingChordTests(
     {
-      undo: { init: { key: "z", keyCode: KEY_CODES.z, ctrlKey: true }, command: "edit.undo" },
-      redo: { init: { key: "y", keyCode: KEY_CODES.y, ctrlKey: true }, command: "edit.redo" },
+      undo: {
+        init: { key: "z", code: "KeyZ", keyCode: KEY_CODES.z, ctrlKey: true },
+        command: "edit.undo",
+      },
+      redo: {
+        init: { key: "y", code: "KeyY", keyCode: KEY_CODES.y, ctrlKey: true },
+        command: "edit.redo",
+      },
       indent: {
-        init: { key: "]", keyCode: KEY_CODES["]"], ctrlKey: true },
+        init: { key: "]", code: "BracketRight", keyCode: KEY_CODES["]"], ctrlKey: true },
         command: "edit.indent",
       },
       outdent: {
-        init: { key: "[", keyCode: KEY_CODES["["], ctrlKey: true },
+        init: { key: "[", code: "BracketLeft", keyCode: KEY_CODES["["], ctrlKey: true },
         command: "edit.outdent",
       },
       moveLineUp: {
-        init: { key: "ArrowUp", keyCode: KEY_CODES.ArrowUp, altKey: true },
+        init: { key: "ArrowUp", code: "ArrowUp", keyCode: KEY_CODES.ArrowUp, altKey: true },
         command: "edit.moveLineUp",
       },
       moveLineDown: {
-        init: { key: "ArrowDown", keyCode: KEY_CODES.ArrowDown, altKey: true },
+        init: { key: "ArrowDown", code: "ArrowDown", keyCode: KEY_CODES.ArrowDown, altKey: true },
         command: "edit.moveLineDown",
       },
-      // Ctrl+Shift+[ / ] report the shifted character ("{" / "}"), which the
-      // app keymap does not resolve; CodeMirror matches them by key code and
-      // stays the only handler.
+      // Ctrl+Shift+[ / ] report the shifted character ("{" / "}"); the app
+      // keymap resolves them by physical key, so they are app chords too.
       fold: {
-        init: { key: "{", keyCode: KEY_CODES["["], ctrlKey: true, shiftKey: true },
-        command: null,
+        init: {
+          key: "{",
+          code: "BracketLeft",
+          keyCode: KEY_CODES["["],
+          ctrlKey: true,
+          shiftKey: true,
+        },
+        command: "edit.fold",
       },
       unfold: {
-        init: { key: "}", keyCode: KEY_CODES["]"], ctrlKey: true, shiftKey: true },
-        command: null,
+        init: {
+          key: "}",
+          code: "BracketRight",
+          keyCode: KEY_CODES["]"],
+          ctrlKey: true,
+          shiftKey: true,
+        },
+        command: "edit.unfold",
       },
       foldAll: {
-        init: { key: "[", keyCode: KEY_CODES["["], ctrlKey: true, altKey: true },
+        init: { key: "[", code: "BracketLeft", keyCode: KEY_CODES["["], ctrlKey: true, altKey: true },
         command: "edit.foldAll",
       },
       unfoldAll: {
-        init: { key: "]", keyCode: KEY_CODES["]"], ctrlKey: true, altKey: true },
+        init: {
+          key: "]",
+          code: "BracketRight",
+          keyCode: KEY_CODES["]"],
+          ctrlKey: true,
+          altKey: true,
+        },
         command: "edit.unfoldAll",
       },
       triggerCompletion: {
-        init: { key: " ", keyCode: KEY_CODES[" "], ctrlKey: true },
+        init: { key: " ", code: "Space", keyCode: KEY_CODES[" "], ctrlKey: true },
         command: "edit.triggerCompletion",
       },
     },
@@ -89,12 +112,17 @@ describe("app chord ownership follows the binding table", () => {
     setCommandBindingOverrides({ "edit.indent": { mac: "Cmd+Alt+I", windows: "Ctrl+Alt+I" } });
     harness = mountChordHarness({ doc: "x" });
 
-    const defaultChord = harness.press({ key: "]", keyCode: KEY_CODES["]"], ctrlKey: true });
+    const defaultChord = harness.press({
+      key: "]",
+      code: "BracketRight",
+      keyCode: KEY_CODES["]"],
+      ctrlKey: true,
+    });
     expect(harness.view.state.doc.toString()).toBe("  x");
     expect(defaultChord.reachedEditorKeymaps).toBe(true);
     expect(dispatched()).not.toHaveBeenCalled();
 
-    const override = harness.press({ key: "i", keyCode: 73, ctrlKey: true, altKey: true });
+    const override = harness.press({ key: "i", code: "KeyI", keyCode: 73, ctrlKey: true, altKey: true });
     expect(harness.view.state.doc.toString()).toBe("    x");
     expect(override.reachedEditorKeymaps).toBe(false);
     expect(dispatched().mock.calls.map((call) => call[0])).toEqual(["edit.indent"]);
@@ -108,6 +136,7 @@ describe("app chord ownership follows the binding table", () => {
     harness = mountChordHarness({ doc: "a\nb" });
     const press = harness.press({
       key: "ArrowDown",
+      code: "ArrowDown",
       keyCode: KEY_CODES.ArrowDown,
       shiftKey: true,
       altKey: true,
@@ -121,6 +150,7 @@ describe("app chord ownership follows the binding table", () => {
     harness = mountChordHarness({ doc: "a\nb" });
     const press = harness.press({
       key: "ArrowDown",
+      code: "ArrowDown",
       keyCode: KEY_CODES.ArrowDown,
       shiftKey: true,
       altKey: true,

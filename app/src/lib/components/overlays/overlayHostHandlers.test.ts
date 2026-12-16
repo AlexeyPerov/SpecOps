@@ -5,7 +5,8 @@ import {
   filterSearchPaths,
   type OverlayHostHandlersDeps,
 } from "./overlayHostHandlers";
-import { searchInProject, type ProjectSearchResult } from "../../services/projectSearch";
+import { computeFileMatches, searchInProject, type ProjectSearchResult } from "../../services/projectSearch";
+import { createSearchQuery } from "../../editor/searchQuery";
 import { enumerateCatalogWorkspaceFiles } from "../../services/workspaceTraversal";
 
 vi.mock("../../services/workspaceTraversal", async (importOriginal) => {
@@ -35,10 +36,15 @@ vi.mock("../../services/projectFileOps", () => ({
     ok: true,
     count: 1,
     content: "replaced",
+    changes: [],
     fingerprint: { mtimeMs: 0, size: 8 },
     lineEnding: "lf",
     hasBom: false,
   })),
+  readProjectTextFile: vi.fn(async () => ({ ok: true, content: "", lineEnding: "lf", hasBom: false })),
+  REPLACE_SKIPPED_NOT_UTF8: "File is not valid UTF-8 text and was skipped.",
+  REPLACE_SKIPPED_NO_MATCHES: "No matches.",
+  REPLACE_SKIPPED_STALE: "The file changed since the search.",
 }));
 
 const replaceSync = vi.hoisted(() => ({ dirtyPaths: new Set<string>() }));
@@ -83,6 +89,7 @@ function makeDeps(overrides: Partial<OverlayHostHandlersDeps> = {}): OverlayHost
     getActiveDocumentMarkdownViewMode: () => undefined,
     setMarkdownViewMode: vi.fn(),
     openAndActivatePath: vi.fn(async () => {}),
+    getProjectSearchResults: () => [],
     setProjectSearchResults: vi.fn(),
     setProjectSearchStatus: vi.fn(),
     setProjectSearchRunning: vi.fn(),
@@ -707,7 +714,7 @@ describe("unsaved editor text in Find in Project", () => {
     replaceOnDisk.mockClear();
     replaceSync.dirtyPaths.add("/tmp/ws/a.ts");
     try {
-      const replaceInOpenDocument = vi.fn(() => 2);
+      const replaceInOpenDocument = vi.fn(() => ({ ok: true as const, count: 2, content: "bar bar", changes: [] }));
       const notify = vi.fn();
       const setProjectSearchStatus = vi.fn();
       const { requestConfirm } = await import("../../services/confirmDialogUi");
@@ -722,7 +729,12 @@ describe("unsaved editor text in Find in Project", () => {
         async () => {},
       );
       expect(vi.mocked(requestConfirm).mock.calls[0]![0].message).toContain("1 file has unsaved changes");
-      expect(replaceInOpenDocument).toHaveBeenCalledWith("ctx", "doc:/tmp/ws/a.ts", expect.objectContaining({ text: "foo", replacement: "bar" }));
+      expect(replaceInOpenDocument).toHaveBeenCalledWith(
+        "ctx",
+        "doc:/tmp/ws/a.ts",
+        expect.objectContaining({ text: "foo", replacement: "bar" }),
+        undefined,
+      );
       expect(replaceOnDisk.mock.calls.map((call) => call[1])).toEqual(["/tmp/ws/b.ts"]);
       expect(setProjectSearchStatus.mock.calls.at(-1)![0]).toBe(
         "Replaced 3 occurrence(s) in 2 file(s) (1 in unsaved editors — save to keep)",
@@ -730,5 +742,121 @@ describe("unsaved editor text in Find in Project", () => {
     } finally {
       replaceSync.dirtyPaths.clear();
     }
+  });
+});
+
+describe("replace preview and per-row actions", () => {
+  const QUERY = { text: "foo", replacement: "bar", caseSensitive: false, wholeWord: false, regex: false };
+  const CONTENT = "foo one\nfoo two foo";
+  const MATCHES = computeFileMatches(CONTENT, createSearchQuery({ text: "foo" }));
+
+  function listState(initial: ProjectSearchResult[]) {
+    let results = initial;
+    return {
+      get: () => results,
+      deps: {
+        getProjectSearchResults: () => results,
+        setProjectSearchResults: vi.fn((next: ProjectSearchResult[]) => {
+          results = next;
+        }),
+      },
+    };
+  }
+
+  it("dismisses a match (narrowing Replace All to the rest) and a whole file", () => {
+    const list = listState([
+      { path: "/tmp/ws/a.ts", matches: MATCHES },
+      { path: "/tmp/ws/b.ts", matches: MATCHES.slice(0, 1) },
+    ]);
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({ ...list.deps, setProjectSearchStatus }));
+    handlers.dismissProjectSearchResult("/tmp/ws/a.ts", MATCHES[1]!.from);
+    expect(list.get()[0]).toMatchObject({ partial: true });
+    expect(list.get()[0]!.matches.map((match) => match.from)).toEqual([0, 16]);
+    expect(setProjectSearchStatus).toHaveBeenLastCalledWith("3 results in 2 files · 1 dismissed");
+    handlers.dismissProjectSearchResult("/tmp/ws/b.ts");
+    expect(list.get().map((result) => result.path)).toEqual(["/tmp/ws/a.ts"]);
+    expect(setProjectSearchStatus).toHaveBeenLastCalledWith("2 results in 1 file · 2 dismissed");
+  });
+
+  it("Replace All replaces only the listed matches of a trimmed file", async () => {
+    const { replaceInProjectFile } = await import("../../services/projectFileOps");
+    const replaceOnDisk = vi.mocked(replaceInProjectFile);
+    replaceOnDisk.mockClear();
+    const handlers = createOverlayHostHandlers(makeDeps());
+    await handlers.replaceAllInProjectWithResults(
+      QUERY,
+      [
+        { path: "/tmp/ws/a.ts", matches: [MATCHES[0]!, MATCHES[2]!], partial: true },
+        { path: "/tmp/ws/b.ts", matches: MATCHES },
+      ],
+      async () => {},
+      { confirm: false },
+    );
+    expect(replaceOnDisk.mock.calls.map((call) => [call[1], call[3]])).toEqual([
+      ["/tmp/ws/a.ts", { onlyAt: new Set([0, 16]) }],
+      ["/tmp/ws/b.ts", undefined],
+    ]);
+  });
+
+  it("replaces one match on disk and moves the file's other matches", async () => {
+    const { replaceInProjectFile } = await import("../../services/projectFileOps");
+    vi.mocked(replaceInProjectFile).mockImplementationOnce(async () => ({
+      ok: true,
+      path: "/tmp/ws/a.ts",
+      count: 1,
+      content: "foo one\nbar two foo",
+      changes: [{ from: 8, to: 11, insert: "bar" }],
+      fingerprint: { mtimeMs: 0, sizeBytes: 1 },
+      lineEnding: "lf",
+      hasBom: false,
+    }));
+    const list = listState([{ path: "/tmp/ws/a.ts", matches: MATCHES }]);
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({ ...list.deps, setProjectSearchStatus }));
+    await handlers.replaceInProjectSearchResult(QUERY, "/tmp/ws/a.ts", 8);
+    expect(vi.mocked(replaceInProjectFile).mock.calls.at(-1)![3]).toEqual({ onlyAt: new Set([8]) });
+    expect(list.get()[0]!.matches.map((match) => [match.from, match.line, match.lineText])).toEqual([
+      [0, 1, "foo one"],
+      [16, 2, "bar two foo"],
+    ]);
+    expect(setProjectSearchStatus).toHaveBeenLastCalledWith("Replaced 1 in a.ts · 2 results in 1 file");
+  });
+
+  it("removes a file once it is replaced, and leaves a changed file listed", async () => {
+    const { replaceInProjectFile } = await import("../../services/projectFileOps");
+    const list = listState([{ path: "/tmp/ws/a.ts", matches: MATCHES }, { path: "/tmp/ws/b.ts", matches: MATCHES }]);
+    const notify = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({ ...list.deps, notify }));
+    await handlers.replaceInProjectSearchResult(QUERY, "/tmp/ws/a.ts");
+    expect(list.get().map((result) => result.path)).toEqual(["/tmp/ws/b.ts"]);
+    vi.mocked(replaceInProjectFile).mockImplementationOnce(async () => ({
+      ok: false,
+      reason: "The file changed since the search.",
+      count: 0,
+    }));
+    await handlers.replaceInProjectSearchResult(QUERY, "/tmp/ws/b.ts", 0);
+    expect(list.get().map((result) => result.path)).toEqual(["/tmp/ws/b.ts"]);
+    expect(notify).toHaveBeenLastCalledWith("Nothing replaced in b.ts: it changed since the search — search again.");
+  });
+
+  it("previews a file from disk, or from its editor when it has unsaved edits", async () => {
+    const { readProjectTextFile } = await import("../../services/projectFileOps");
+    vi.mocked(readProjectTextFile).mockImplementationOnce(async () => ({
+      ok: true, content: CONTENT, lineEnding: "lf", hasBom: false,
+    }));
+    const handlers = createOverlayHostHandlers(makeDeps({
+      getUnsavedDocuments: () => [
+        { path: "/tmp/ws/u.ts", content: "foo", contextId: "ctx" as never, documentId: "doc-u" },
+      ],
+    }));
+    const onDisk = await handlers.loadReplacePlan(QUERY, { path: "/tmp/ws/a.ts", matches: MATCHES });
+    expect(onDisk).toMatchObject({ ok: true, unsaved: false, plan: { newContent: "bar one\nbar two bar" } });
+    const unsaved = await handlers.loadReplacePlan(QUERY, { path: "/tmp/ws/u.ts", matches: MATCHES.slice(0, 1) });
+    expect(unsaved).toMatchObject({ ok: true, unsaved: true, plan: { newContent: "bar" } });
+    const moved = await handlers.loadReplacePlan(QUERY, {
+      path: "/tmp/ws/u.ts", matches: MATCHES.slice(1, 2), partial: true,
+    });
+    expect(moved).toEqual({ ok: false, reason: "The file changed since the search. Search again to preview it." });
   });
 });

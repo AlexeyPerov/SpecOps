@@ -101,6 +101,11 @@ export interface ProjectSearchResult {
   matches: ProjectSearchMatch[];
   /** Matches come from an open editor with unsaved changes, not the file on disk. */
   unsaved?: boolean;
+  /**
+   * Some matches were dismissed from the list (or more were found than are
+   * listed): a replace then touches only the listed matches.
+   */
+  partial?: boolean;
 }
 
 export interface SearchInProjectOptions {

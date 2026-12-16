@@ -17,7 +17,13 @@ import {
   pathsEqual,
   statDiskFingerprint,
 } from "./diskFingerprint";
-import { replaceAllInString, validateSearchQuery, type SearchQuery } from "../editor/searchQuery";
+import {
+  buildReplaceAllChanges,
+  validateSearchQuery,
+  type ReplaceScope,
+  type SearchQuery,
+} from "../editor/searchQuery";
+import { applyTextChanges } from "./projectReplacePreview";
 import {
   closeTabsForDeletedDocumentsUnderPath,
   markDocumentsMissingUnderPath,
@@ -39,6 +45,8 @@ export type ProjectReplaceResult =
       count: number;
       /** LF-normalized content (matches what the editor store holds). */
       content: string;
+      /** The edits made, as offsets into the previous LF-normalized text. */
+      changes: { from: number; to: number; insert: string }[];
       fingerprint: DiskFingerprint;
       /** On-disk line ending, preserved across the replace. */
       lineEnding: DocumentLineEnding;
@@ -46,6 +54,57 @@ export type ProjectReplaceResult =
       hasBom: boolean;
     }
   | { ok: false; reason: string; count: number };
+
+/** Why a replace left a file alone (compared by callers). */
+export const REPLACE_SKIPPED_NOT_UTF8 = "File is not valid UTF-8 text and was skipped.";
+export const REPLACE_SKIPPED_NO_MATCHES = "No matches.";
+export const REPLACE_SKIPPED_STALE = "The file changed since the search.";
+
+/** A workspace text file as the editor would hold it. */
+export type ProjectTextFileRead =
+  | {
+      ok: true;
+      /** LF line endings, no BOM. */
+      content: string;
+      lineEnding: DocumentLineEnding;
+      hasBom: boolean;
+    }
+  | { ok: false; reason: string };
+
+/**
+ * Read a workspace file that Find in Project may replace in. Files outside
+ * the workspace or in skipped folders are refused without reading.
+ */
+export async function readProjectTextFile(
+  workspaceRoot: string,
+  filePath: string,
+): Promise<ProjectTextFileRead> {
+  if (!isPathUnderRoot(filePath, workspaceRoot)) {
+    return { ok: false, reason: "File is outside the workspace." };
+  }
+  // Same name policy as the search catalog, so every file Find in Project
+  // lists (including dot folders such as `.github`) can be replaced, while
+  // VCS internals and dependency folders stay off-limits.
+  if (shouldSkipCatalogPath(workspaceRoot, normalizePathSync(filePath))) {
+    return { ok: false, reason: "Cannot modify files in this folder." };
+  }
+  // Read raw bytes and strict-decode, mirroring the open-file path (C5). A
+  // lossy `readTextFile` here would rewrite a Latin-1 / UTF-16 / small-binary
+  // file that happens to match the query with U+FFFD, destroying it on save.
+  // Skip non-UTF-8 files with a surfaced reason instead of corrupting them.
+  let bytes: Uint8Array;
+  try {
+    bytes = await readFile(filePath);
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason };
+  }
+  const decoded = decodeTextFile(bytes);
+  if (!decoded) {
+    return { ok: false, reason: REPLACE_SKIPPED_NOT_UTF8 };
+  }
+  return { ok: true, content: decoded.content, lineEnding: decoded.lineEnding, hasBom: decoded.hasBom };
+}
 
 function basename(path: string): string {
   const normalized = path.replaceAll("\\", "/");
@@ -183,43 +242,26 @@ export async function replaceInProjectFile(
   workspaceRoot: string,
   filePath: string,
   query: SearchQuery,
+  scope?: ReplaceScope,
 ): Promise<ProjectReplaceResult> {
   const validation = validateSearchQuery(query);
   if (!validation.ok) {
     return { ok: false, reason: validation.reason, count: 0 };
   }
-  if (!isPathUnderRoot(filePath, workspaceRoot)) {
-    return { ok: false, reason: "File is outside the workspace.", count: 0 };
+  const decoded = await readProjectTextFile(workspaceRoot, filePath);
+  if (!decoded.ok) {
+    return { ok: false, reason: decoded.reason, count: 0 };
   }
-  // Same name policy as the search catalog, so every file Find in Project
-  // lists (including dot folders such as `.github`) can be replaced, while
-  // VCS internals and dependency folders stay off-limits.
-  if (shouldSkipCatalogPath(workspaceRoot, normalizePathSync(filePath))) {
-    return { ok: false, reason: "Cannot modify files in this folder.", count: 0 };
+  const { changes, count } = buildReplaceAllChanges(decoded.content, query, scope);
+  // A replace limited to listed matches needs every one of them still there;
+  // otherwise the file changed since the search and nothing is written.
+  if (scope?.onlyAt && count !== scope.onlyAt.size) {
+    return { ok: false, reason: REPLACE_SKIPPED_STALE, count: 0 };
   }
-  // Read raw bytes and strict-decode, mirroring the open-file path (C5). A
-  // lossy `readTextFile` here would rewrite a Latin-1 / UTF-16 / small-binary
-  // file that happens to match the query with U+FFFD, destroying it on save.
-  // Skip non-UTF-8 files with a surfaced reason instead of corrupting them.
-  let bytes: Uint8Array;
-  try {
-    bytes = await readFile(filePath);
-  } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason, count: 0 };
-  }
-  const decoded = decodeTextFile(bytes);
-  if (!decoded) {
-    return {
-      ok: false,
-      reason: "File is not valid UTF-8 text and was skipped.",
-      count: 0,
-    };
-  }
-  const { text: nextContent, count } = replaceAllInString(decoded.content, query);
   if (count === 0) {
-    return { ok: false, reason: "No matches.", count: 0 };
+    return { ok: false, reason: REPLACE_SKIPPED_NO_MATCHES, count: 0 };
   }
+  const nextContent = applyTextChanges(decoded.content, changes);
   // Re-apply the original line ending and BOM so a CRLF / BOM'd file is not
   // silently rewritten as LF with no BOM. The editor store always holds the
   // LF-normalized form, so `nextContent` (already LF) is what we return.
@@ -260,6 +302,7 @@ export async function replaceInProjectFile(
     path: filePath,
     count,
     content: nextContent,
+    changes,
     fingerprint,
     lineEnding: decoded.lineEnding,
     hasBom: decoded.hasBom,

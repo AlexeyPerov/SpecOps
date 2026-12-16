@@ -159,4 +159,63 @@ describe("workspace search panel", () => {
     expect(rows[0]!.querySelector(".ps-file-unsaved")?.getAttribute("title")).toContain("Unsaved changes");
     expect(rows[1]!.querySelector(".ps-file-unsaved")).toBeNull();
   });
+
+  function replaceActionsMock() {
+    return { preview: vi.fn(), replace: vi.fn(), dismiss: vi.fn() };
+  }
+
+  it("shows each match as it would read after the replace, with row actions", async () => {
+    const replaceActions = replaceActionsMock();
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo", replaceValue: "bar", results: twoFiles, replaceActions,
+    });
+    await tick();
+    expect(host.querySelector(".ps-hit-new")).toBeNull();
+    expect(host.querySelector("[data-ps-action='replace']")).toBeNull();
+    host.querySelector<HTMLButtonElement>("button[title='Show replace']")!.click();
+    await tick();
+    const first = host.querySelector(".ps-match-text")!;
+    expect(first.querySelector(".ps-hit-old")?.textContent).toBe("foo");
+    expect(first.querySelector(".ps-hit-new")?.textContent).toBe("bar");
+
+    const fileRow = host.querySelector(".ps-file")!.parentElement!;
+    fileRow.querySelector<HTMLButtonElement>("[data-ps-action='replace']")!.click();
+    expect(replaceActions.replace).toHaveBeenCalledWith("/ws/src/a.ts");
+    fileRow.querySelector<HTMLButtonElement>("[data-ps-action='preview']")!.click();
+    expect(replaceActions.preview).toHaveBeenCalledWith("/ws/src/a.ts");
+    const matchRow = host.querySelectorAll(".ps-match")[1]!.parentElement!;
+    matchRow.querySelector<HTMLButtonElement>("[data-ps-action='replace']")!.click();
+    expect(replaceActions.replace).toHaveBeenCalledWith("/ws/src/a.ts", 403);
+    matchRow.querySelector<HTMLButtonElement>("[data-ps-action='dismiss']")!.click();
+    expect(replaceActions.dismiss).toHaveBeenCalledWith("/ws/src/a.ts", 403);
+    host.querySelector<HTMLButtonElement>("[data-project-replace-preview]")!.click();
+    expect(replaceActions.preview).toHaveBeenLastCalledWith();
+  });
+
+  it("dismisses the focused row with Delete and replaces it with Mod+Enter", async () => {
+    const replaceActions = replaceActionsMock();
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo", replaceValue: "bar", results: twoFiles, replaceActions,
+    });
+    await tick();
+    const row = host.querySelectorAll<HTMLButtonElement>(".ps-match")[0]!;
+    row.focus();
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    expect(replaceActions.dismiss).toHaveBeenCalledWith("/ws/src/a.ts", 101);
+    // Replace needs replace mode on.
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    expect(replaceActions.replace).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>("button[title='Show replace']")!.click();
+    await tick();
+    host.querySelectorAll<HTMLButtonElement>(".ps-match")[0]!.focus();
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    expect(replaceActions.replace).toHaveBeenCalledWith("/ws/src/a.ts", 101);
+  });
+
+  it("hides row actions while a search runs", () => {
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo", results: twoFiles, running: true, replaceActions: replaceActionsMock(),
+    });
+    expect(host.querySelector(".ps-row-actions")).toBeNull();
+  });
 });

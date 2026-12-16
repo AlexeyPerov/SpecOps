@@ -386,12 +386,12 @@ export function createEditorDomainApis(
         }
         return found ? ok() : disabled();
       },
-      replaceAll: (query): EditorQueryResult<number> => {
+      replaceAll: (query, scope): EditorQueryResult<number> => {
         const view = getView();
         if (!view) {
           return { ok: false, reason: "unavailable" };
         }
-        const count = editorReplaceAll(view, query);
+        const count = editorReplaceAll(view, query, scope);
         if (count > 0) {
           updateCursor();
         }

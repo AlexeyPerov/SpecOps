@@ -137,11 +137,25 @@ export interface OverlayHostBound {
   setProjectSearchWidth: (widthPx: number) => void;
   runProjectSearch: () => Promise<void>;
   replaceAllInProject: () => Promise<void>;
+  projectSearchReplaceActions: ProjectSearchReplaceActions;
   openProjectSearchResult: (
     path: string,
     match: ProjectSearchResultTarget,
     options?: { focusEditor?: boolean },
   ) => Promise<void>;
+}
+
+/**
+ * Per-row and preview actions of the Find in Project list. A match is named
+ * by its start offset (`ProjectSearchMatch.from`).
+ */
+export interface ProjectSearchReplaceActions {
+  /** Open the replace preview, showing `path` first when given. */
+  preview: (path?: string) => void;
+  /** Replace in one file, or only in one of its matches. */
+  replace: (path: string, matchFrom?: number) => void;
+  /** Remove a file, or one match, from the list (and from Replace All). */
+  dismiss: (path: string, matchFrom?: number) => void;
 }
 
 /** Where a clicked project-search result lands (1-based line/column). */

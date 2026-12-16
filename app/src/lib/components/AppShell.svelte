@@ -258,6 +258,8 @@
       match: { line: number; column: number; length: number },
       options?: { focusEditor?: boolean },
     ) => void;
+    /** Replace preview and per-row replace / dismiss. */
+    replaceActions?: import("./overlays/overlayHostTypes").ProjectSearchReplaceActions;
   }
 
   /** Workspace actions offered by the sidebar's workspace context menu. */
@@ -630,6 +632,7 @@
         onRunSearch={ps.onRunSearch}
         onReplaceAll={ps.onReplaceAll}
         onOpenResult={ps.onOpenResult}
+        replaceActions={ps.replaceActions}
         filters={ps.filters}
         onFiltersChange={ps.onFiltersChange}
       />

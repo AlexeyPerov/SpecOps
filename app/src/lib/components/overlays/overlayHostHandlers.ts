@@ -28,10 +28,23 @@ import {
   type ProjectSearchMatch,
   type ProjectSearchResult,
 } from "../../services/projectSearch";
-import { replaceInProjectFile } from "../../services/projectFileOps";
+import {
+  readProjectTextFile,
+  replaceInProjectFile,
+  REPLACE_SKIPPED_NO_MATCHES,
+  REPLACE_SKIPPED_NOT_UTF8,
+  REPLACE_SKIPPED_STALE,
+} from "../../services/projectFileOps";
+import {
+  planFileReplace,
+  replaceScopeFor,
+  updateResultAfterReplace,
+  type FileReplacePlan,
+  type TextChange,
+} from "../../services/projectReplacePreview";
 import { compileSearchGlobs } from "../../services/ignorePatterns";
 import type { searchWorkspaceNative } from "../../services/nativeWorkspaceSearch";
-import type { UnsavedDocument } from "../../services/unsavedDocuments";
+import type { OpenDocumentReplaceOutcome, UnsavedDocument } from "../../services/unsavedDocuments";
 import type { ContextId } from "../../domain/contracts";
 import { isKnownBinaryPath } from "../../services/fileContentKind";
 import { shouldSkipCatalogPath } from "../../services/workspaceFileCatalog";
@@ -42,6 +55,7 @@ import {
 import {
   createSearchQuery,
   validateSearchQuery,
+  type ReplaceScope,
   type SearchQuery,
 } from "../../editor/searchQuery";
 import { requestConfirm } from "../../services/confirmDialogUi";
@@ -105,8 +119,13 @@ export interface OverlayHostHandlersDeps {
    * searched instead of the file on disk.
    */
   getUnsavedDocuments?: (root: string) => UnsavedDocument[];
-  /** Replace inside an open document without saving it; returns the count. */
-  replaceInOpenDocument?: (contextId: ContextId, documentId: string, query: SearchQuery) => number;
+  /** Replace inside an open document without saving it (`scope`: only some matches). */
+  replaceInOpenDocument?: (
+    contextId: ContextId,
+    documentId: string,
+    query: SearchQuery,
+    scope?: ReplaceScope,
+  ) => OpenDocumentReplaceOutcome;
   /** Workspace file listing for searches that include ignored files (default: JavaScript walk). */
   listCatalogFiles?: (
     root: string,
@@ -114,6 +133,8 @@ export interface OverlayHostHandlersDeps {
   ) => Promise<{ paths: string[]; partialErrors: string[] }>;
 
   // --- Project search setters ---
+  /** The result list as currently shown (read after awaits). */
+  getProjectSearchResults: () => ProjectSearchResult[];
   setProjectSearchResults: (results: ProjectSearchResult[]) => void;
   setProjectSearchStatus: (status: string) => void;
   setProjectSearchRunning: (running: boolean) => void;
@@ -170,6 +191,24 @@ export function filterSearchPaths(
 
 /** Minimum delay between streamed result-list updates during a scan. */
 const PUBLISH_INTERVAL_MS = 150;
+
+/** What replacing in one listed file did. */
+type FileReplaceOutcome =
+  | { kind: "replaced"; count: number; unsaved: boolean; content: string; changes: TextChange[] }
+  | { kind: "stale" }
+  | { kind: "no-matches" }
+  | { kind: "not-utf8" }
+  | { kind: "skipped-dirty" }
+  | { kind: "failed"; reason: string };
+
+/** A file's replace preview, or why it cannot be shown. */
+export type ReplacePlanLoad =
+  | { ok: true; plan: FileReplacePlan; unsaved: boolean }
+  | { ok: false; reason: string };
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
 
 export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
   // -----------------------------------------------------------------------
@@ -306,6 +345,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
 
   async function runProjectSearch(state: ProjectSearchQueryState): Promise<void> {
     const generation = deps.bumpProjectSearchGeneration();
+    dismissedMatches = 0;
     deps.setProjectSearchRunning(false);
     deps.setProjectSearchResults([]);
     const root = deps.getActiveWorkspaceRoot();
@@ -460,13 +500,63 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
   }
 
   /**
+   * Replace in one listed file: in its editor when it has unsaved edits (the
+   * search showed that text; the result stays unsaved and undoable),
+   * otherwise on disk, refreshing an open copy. `onlyAt` limits the replace
+   * to some matches; if any of them is gone the file is left alone.
+   */
+  async function replaceInListedFile(
+    root: string,
+    path: string,
+    query: SearchQuery,
+    onlyAt?: ReadonlySet<number>,
+  ): Promise<FileReplaceOutcome> {
+    const scope = onlyAt ? { onlyAt } : undefined;
+    const decision = decideReplaceAllForPath(path);
+    if (decision.kind === "skip-dirty") {
+      if (!deps.replaceInOpenDocument) {
+        return { kind: "skipped-dirty" };
+      }
+      const outcome = deps.replaceInOpenDocument(decision.contextId, decision.documentId, query, scope);
+      if (outcome.ok) {
+        return { kind: "replaced", count: outcome.count, unsaved: true, content: outcome.content, changes: outcome.changes };
+      }
+      return outcome.reason === "gone" ? { kind: "skipped-dirty" } : { kind: outcome.reason };
+    }
+    const outcome = await replaceInProjectFile(root, path, query, scope);
+    if (outcome.ok) {
+      syncOpenDocumentAfterReplaceService(
+        path,
+        outcome.content,
+        outcome.fingerprint,
+        { lineEnding: outcome.lineEnding, hasBom: outcome.hasBom },
+      );
+      return { kind: "replaced", count: outcome.count, unsaved: false, content: outcome.content, changes: outcome.changes };
+    }
+    switch (outcome.reason) {
+      case REPLACE_SKIPPED_NOT_UTF8:
+        return { kind: "not-utf8" };
+      case REPLACE_SKIPPED_STALE:
+        return { kind: "stale" };
+      case REPLACE_SKIPPED_NO_MATCHES:
+        return { kind: "no-matches" };
+      default:
+        return { kind: "failed", reason: outcome.reason };
+    }
+  }
+
+  /**
    * Replace-all across the project. Takes the *current* search results so the
    * handler can be pure logic — the component owns the live result array.
+   * Files whose list was trimmed (dismissed matches) get only their listed
+   * matches replaced. `confirm: false` skips the confirmation (the replace
+   * preview already showed what changes).
    */
   async function replaceAllInProjectWithResults(
     state: ProjectSearchQueryState,
     results: ProjectSearchResult[],
     rerunSearch: () => Promise<void>,
+    options: { confirm?: boolean } = {},
   ): Promise<void> {
     const root = deps.getActiveWorkspaceRoot();
     if (!root || results.length === 0) {
@@ -487,22 +577,24 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     const totalMatches = totalMatchCount(results);
     const unsavedCount = results.filter((result) => result.unsaved).length;
     const confirmationGeneration = deps.getProjectSearchGeneration();
-    const confirmed = await requestConfirm({
-      title: "Replace in Project",
-      message: `Replace ${totalMatches} match${totalMatches === 1 ? "" : "es"} in ${totalFiles} file${totalFiles === 1 ? "" : "s"}?${
-        unsavedCount > 0 && deps.replaceInOpenDocument
-          ? ` ${unsavedCount} file${unsavedCount === 1 ? " has" : "s have"} unsaved changes: ${unsavedCount === 1 ? "it is" : "they are"} changed in the editor and stay unsaved.`
-          : ""
-      }`,
-      confirmLabel: "Replace All",
-      danger: true,
-      // Beside the panel's Replace All button when it is on screen (the
-      // command can also run from the keyboard).
-      anchor: anchorFromElement(document.querySelector("[data-project-replace-all]")),
-    });
-    if (!confirmed || confirmationGeneration !== deps.getProjectSearchGeneration()
-      || root !== deps.getActiveWorkspaceRoot()) {
-      return;
+    if (options.confirm !== false) {
+      const confirmed = await requestConfirm({
+        title: "Replace in Project",
+        message: `Replace ${totalMatches} match${totalMatches === 1 ? "" : "es"} in ${totalFiles} file${totalFiles === 1 ? "" : "s"}?${
+          unsavedCount > 0 && deps.replaceInOpenDocument
+            ? ` ${unsavedCount} file${unsavedCount === 1 ? " has" : "s have"} unsaved changes: ${unsavedCount === 1 ? "it is" : "they are"} changed in the editor and stay unsaved.`
+            : ""
+        }`,
+        confirmLabel: "Replace All",
+        danger: true,
+        // Beside the panel's Replace All button when it is on screen (the
+        // command can also run from the keyboard).
+        anchor: anchorFromElement(document.querySelector("[data-project-replace-all]")),
+      });
+      if (!confirmed || confirmationGeneration !== deps.getProjectSearchGeneration()
+        || root !== deps.getActiveWorkspaceRoot()) {
+        return;
+      }
     }
     deps.setProjectSearchRunning(true);
     deps.setProjectSearchStatus("Replacing…");
@@ -512,6 +604,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     let skippedDirty = 0;
     let replacedUnsaved = 0;
     let skippedNonUtf8 = 0;
+    let stale = 0;
     let cancelled = false;
     // P03-08-31: the replace loop is a long mutation; report progress so the
     // status bar reflects how far along it is, and honor the search generation
@@ -532,38 +625,29 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           );
         }
         const result = results[index]!;
-        // Never silently clobber an unsaved buffer: skip files whose open
-        // document is dirty across any context, and count them for status.
-        const decision = decideReplaceAllForPath(result.path);
-        if (decision.kind === "skip-dirty") {
-          // The search showed this file's editor text: replace there (one
-          // undoable edit), leave it unsaved, and never touch the disk copy.
-          const count = deps.replaceInOpenDocument?.(decision.contextId, decision.documentId, query) ?? 0;
-          if (count > 0) {
-            replaced += count;
+        const outcome = await replaceInListedFile(root, result.path, query, replaceScopeFor(result));
+        switch (outcome.kind) {
+          case "replaced":
+            replaced += outcome.count;
             files += 1;
-            replacedUnsaved += 1;
-          } else {
+            if (outcome.unsaved) replacedUnsaved += 1;
+            break;
+          case "skipped-dirty":
             skippedDirty += 1;
-          }
-          continue;
-        }
-        const outcome = await replaceInProjectFile(root, result.path, query);
-        if (outcome.ok) {
-          replaced += outcome.count;
-          files += 1;
-          syncOpenDocumentAfterReplaceService(
-            result.path,
-            outcome.content,
-            outcome.fingerprint,
-            { lineEnding: outcome.lineEnding, hasBom: outcome.hasBom },
-          );
-        } else if (outcome.reason === "File is not valid UTF-8 text and was skipped.") {
-          // Non-UTF-8 files are skipped rather than corrupted (C5); surface the
-          // count so the user knows matches were left untouched.
-          skippedNonUtf8 += 1;
-        } else if (outcome.reason !== "No matches.") {
-          failures += 1;
+            break;
+          case "stale":
+            stale += 1;
+            break;
+          case "not-utf8":
+            // Non-UTF-8 files are skipped rather than corrupted (C5); surface
+            // the count so the user knows matches were left untouched.
+            skippedNonUtf8 += 1;
+            break;
+          case "failed":
+            failures += 1;
+            break;
+          case "no-matches":
+            break;
         }
       }
       if (cancelled || replaceGeneration !== deps.getProjectSearchGeneration()) {
@@ -577,7 +661,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           failures > 0 ? `; ${failures} file(s) failed` : ""
         }${skippedDirty > 0 ? `; skipped ${skippedDirty} file(s) with unsaved changes` : ""}${
           skippedNonUtf8 > 0 ? `; skipped ${skippedNonUtf8} non-UTF-8 file(s)` : ""
-        }`,
+        }${stale > 0 ? `; skipped ${stale} file(s) changed since the search` : ""}`,
       );
       deps.notify(
         [
@@ -585,6 +669,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           replacedUnsaved > 0 ? `${replacedUnsaved} unsaved file(s) changed in the editor; save to keep.` : "",
           skippedDirty > 0 ? `Skipped ${skippedDirty} with unsaved changes.` : "",
           skippedNonUtf8 > 0 ? `Skipped ${skippedNonUtf8} non-UTF-8 file(s).` : "",
+          stale > 0 ? `Skipped ${stale} file(s) that changed since the search.` : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -599,6 +684,161 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         deps.setProjectSearchRunning(false);
       }
     }
+  }
+
+  /** Matches dismissed from the current list (reset by each search). */
+  let dismissedMatches = 0;
+  /** A single-file replace is in flight; further row actions wait for it. */
+  let rowReplaceBusy = false;
+
+  function listStatus(results: readonly ProjectSearchResult[], lead?: string): string {
+    const matches = totalMatchCount(results);
+    return [
+      lead,
+      matches === 0 ? "No results left" : `${plural(matches, "result")} in ${plural(results.length, "file")}`,
+      dismissedMatches > 0 ? `${dismissedMatches} dismissed` : "",
+    ].filter(Boolean).join(" · ");
+  }
+
+  /**
+   * Remove a file, or one match, from the result list. Replace All and the
+   * replace preview then leave it alone.
+   */
+  function dismissProjectSearchResult(path: string, matchFrom?: number): void {
+    const results = deps.getProjectSearchResults();
+    const index = results.findIndex((result) => result.path === path);
+    if (index < 0) {
+      return;
+    }
+    const result = results[index]!;
+    const next = [...results];
+    if (matchFrom === undefined) {
+      dismissedMatches += result.matches.length;
+      next.splice(index, 1);
+    } else {
+      const matches = result.matches.filter((match) => match.from !== matchFrom);
+      if (matches.length === result.matches.length) {
+        return;
+      }
+      dismissedMatches += 1;
+      if (matches.length === 0) {
+        next.splice(index, 1);
+      } else {
+        next[index] = { ...result, matches, partial: true };
+      }
+    }
+    deps.setProjectSearchResults(next);
+    deps.setProjectSearchStatus(listStatus(next));
+  }
+
+  /**
+   * Replace in one file of the list, or in one of its matches, and update the
+   * list in place (no new search): replaced matches leave it, and the file's
+   * other matches move with the edit.
+   */
+  async function replaceInProjectSearchResult(
+    state: ProjectSearchQueryState,
+    path: string,
+    matchFrom?: number,
+  ): Promise<void> {
+    const root = deps.getActiveWorkspaceRoot();
+    const result = deps.getProjectSearchResults().find((candidate) => candidate.path === path);
+    if (!root || !result || rowReplaceBusy) {
+      return;
+    }
+    const query = buildProjectSearchQuery(state);
+    const validation = validateSearchQuery(query);
+    if (!validation.ok) {
+      deps.notify(validation.reason);
+      return;
+    }
+    const onlyAt = matchFrom !== undefined ? new Set([matchFrom]) : replaceScopeFor(result);
+    const generation = deps.getProjectSearchGeneration();
+    const name = relativePathFromRoot(path, root);
+    rowReplaceBusy = true;
+    let outcome: FileReplaceOutcome;
+    try {
+      outcome = await replaceInListedFile(root, path, query, onlyAt);
+    } catch (error: unknown) {
+      outcome = { kind: "failed", reason: getErrorMessage(error) };
+    } finally {
+      rowReplaceBusy = false;
+    }
+    // A new search replaced the list meanwhile: it already shows the result.
+    if (generation !== deps.getProjectSearchGeneration() || root !== deps.getActiveWorkspaceRoot()) {
+      return;
+    }
+    if (outcome.kind !== "replaced") {
+      const reason = {
+        stale: "it changed since the search — search again",
+        "no-matches": "no matches are left in it — search again",
+        "not-utf8": "it is not valid UTF-8 text",
+        "skipped-dirty": "it has unsaved changes",
+        failed: outcome.kind === "failed" ? outcome.reason : "",
+      }[outcome.kind];
+      deps.notify(`Nothing replaced in ${name}: ${reason}.`);
+      deps.setProjectSearchStatus(`Nothing replaced in ${name}: ${reason}`);
+      return;
+    }
+    const replacedFroms = onlyAt ?? new Set(result.matches.map((match) => match.from));
+    const current = deps.getProjectSearchResults();
+    const index = current.findIndex((candidate) => candidate.path === path);
+    const next = [...current];
+    if (index >= 0) {
+      const updated = matchFrom === undefined
+        ? null
+        : updateResultAfterReplace(current[index]!, replacedFroms, outcome.changes, outcome.content, query);
+      if (updated) {
+        next[index] = { ...updated, unsaved: updated.unsaved || outcome.unsaved };
+      } else {
+        next.splice(index, 1);
+      }
+    }
+    deps.setProjectSearchResults(next);
+    deps.setProjectSearchStatus(listStatus(
+      next,
+      `Replaced ${outcome.count} in ${name}${outcome.unsaved ? " (unsaved — save to keep)" : ""}`,
+    ));
+  }
+
+  /**
+   * What replacing in one listed file would change, for the replace preview.
+   * Reads the editor text for files with unsaved edits, as the search did.
+   */
+  async function loadReplacePlan(
+    state: ProjectSearchQueryState,
+    result: ProjectSearchResult,
+  ): Promise<ReplacePlanLoad> {
+    const root = deps.getActiveWorkspaceRoot();
+    if (!root) {
+      return { ok: false, reason: "Open a workspace first." };
+    }
+    const query = buildProjectSearchQuery(state);
+    const validation = validateSearchQuery(query);
+    if (!validation.ok) {
+      return { ok: false, reason: validation.reason };
+    }
+    const key = normalizePathSync(result.path);
+    const unsaved = deps.getUnsavedDocuments?.(root)
+      .find((document) => normalizePathSync(document.path) === key);
+    let content: string;
+    if (unsaved) {
+      content = unsaved.content;
+    } else {
+      const read = await readProjectTextFile(root, result.path);
+      if (!read.ok) {
+        return { ok: false, reason: read.reason };
+      }
+      content = read.content;
+    }
+    const plan = planFileReplace(content, query, replaceScopeFor(result));
+    if (plan.stale) {
+      return { ok: false, reason: "The file changed since the search. Search again to preview it." };
+    }
+    if (plan.changes.length === 0) {
+      return { ok: false, reason: "No matches are left in the file. Search again." };
+    }
+    return { ok: true, plan, unsaved: Boolean(unsaved) };
   }
 
   /**
@@ -800,6 +1040,9 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     buildProjectSearchQuery,
     runProjectSearch,
     replaceAllInProjectWithResults,
+    replaceInProjectSearchResult,
+    dismissProjectSearchResult,
+    loadReplacePlan,
     openProjectSearchResult,
     handleQuickOpenSelect,
     handleHeadingJumpSelect,

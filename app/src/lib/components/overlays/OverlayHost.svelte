@@ -48,8 +48,11 @@
     OpenOverlayOptions,
     ProjectSearchFilters,
     ProjectSearchPanelState,
+    ProjectSearchReplaceActions,
     ProjectSearchResultTarget,
   } from "./overlayHostTypes";
+  import ProjectReplacePreviewDialog from "../ProjectReplacePreviewDialog.svelte";
+  import { totalMatchCount, MAX_SEARCH_TOTAL_MATCHES } from "../../services/projectSearch";
   import { relativePathFromRoot } from "../../services/workspaceTraversal";
   import {
     isNativeSearchAvailable,
@@ -63,7 +66,7 @@
   import { appState } from "../../state/appState";
   import { getContextSnapshotById } from "../../state/appState/contextHelpers";
   import { escapeRegexForSearch } from "../../editor/searchQuery";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import {
     DEFAULT_PROJECT_SEARCH_LAYOUT,
     readProjectSearchLayout,
@@ -299,14 +302,15 @@
     searchWorkspaceNative: isNativeSearchAvailable() ? searchWorkspaceNative : undefined,
     listCatalogFiles: isNativeSearchAvailable() ? listWorkspaceFilesNative : undefined,
     getUnsavedDocuments: (root) => collectUnsavedWorkspaceDocuments(appState.getSnapshot(), root),
-    replaceInOpenDocument: (contextId, documentId, query) =>
+    replaceInOpenDocument: (contextId, documentId, query, scope) =>
       replaceInOpenDocument(contextId, documentId, query, {
         getHost: (ctx, docId) => getEditorWorkbench().getHostForDocument(ctx, docId),
         getContent: (ctx, docId) =>
           getContextSnapshotById(appState.getSnapshot(), ctx)
             ?.documents.find((document) => document.id === docId)?.content ?? null,
         setContent: (ctx, docId, content) => appState.setDocumentContentForContext(ctx, docId, content),
-      }),
+      }, scope),
+    getProjectSearchResults: () => projectSearchResults,
     setProjectSearchResults: (results) => {
       projectSearchResults = results;
     },
@@ -784,6 +788,64 @@
       () => handlers.runProjectSearch(projectSearchQueryState()),
     );
   }
+  // Replace preview: a dialog over the current result list.
+  let replacePreviewOpen = $state(false);
+  let replacePreviewPath = $state<string | null>(null);
+  /** The query the preview was opened for (the list it shows came from it). */
+  let replacePreviewQuery = $state<ProjectSearchQueryState | null>(null);
+
+  function openReplacePreview(path?: string): void {
+    if (projectSearchRunning || projectSearchResults.length === 0) {
+      return;
+    }
+    if (totalMatchCount(projectSearchResults) >= MAX_SEARCH_TOTAL_MATCHES) {
+      notify("Refine the search before replacing: the result limit was reached.");
+      return;
+    }
+    replacePreviewQuery = projectSearchQueryState();
+    replacePreviewPath = path ?? null;
+    replacePreviewOpen = true;
+  }
+
+  function closeReplacePreview(): void {
+    replacePreviewOpen = false;
+    replacePreviewQuery = null;
+  }
+
+  async function applyReplacePreview(paths: string[]): Promise<void> {
+    const state = replacePreviewQuery;
+    closeReplacePreview();
+    if (!state) return;
+    const chosen = new Set(paths);
+    await handlers.replaceAllInProjectWithResults(
+      state,
+      projectSearchResults.filter((result) => chosen.has(result.path)),
+      () => handlers.runProjectSearch(projectSearchQueryState()),
+      { confirm: false },
+    );
+  }
+
+  // A different workspace or a new list makes the open preview stale.
+  $effect(() => {
+    void activeWorkspaceRoot;
+    void projectSearchGeneration;
+    untrack(() => {
+      if (replacePreviewOpen) closeReplacePreview();
+    });
+  });
+
+  const projectSearchReplaceActions: ProjectSearchReplaceActions = {
+    preview: (path) => openReplacePreview(path),
+    replace: (path, matchFrom) => {
+      if (projectSearchRunning) return;
+      void handlers.replaceInProjectSearchResult(projectSearchQueryState(), path, matchFrom);
+    },
+    dismiss: (path, matchFrom) => {
+      if (projectSearchRunning) return;
+      handlers.dismissProjectSearchResult(path, matchFrom);
+    },
+  };
+
   async function openProjectSearchResult(
     path: string,
     match: ProjectSearchResultTarget,
@@ -853,6 +915,7 @@
     persistProjectSearchHeightNow as persistProjectSearchHeight,
     runProjectSearch,
     replaceAllInProject,
+    projectSearchReplaceActions,
     openProjectSearchResult,
     setProjectSearchQuery,
     setProjectSearchReplace,
@@ -970,6 +1033,20 @@
   onSearchChange={(query) => {
     timelineSearch = query;
   }}
+/>
+
+<ProjectReplacePreviewDialog
+  open={replacePreviewOpen}
+  workspaceRoot={activeWorkspaceRoot}
+  results={projectSearchResults}
+  find={replacePreviewQuery?.text ?? ""}
+  replacement={replacePreviewQuery?.replacement ?? ""}
+  initialPath={replacePreviewPath}
+  loadPlan={(result) => replacePreviewQuery
+    ? handlers.loadReplacePlan(replacePreviewQuery, result)
+    : Promise.resolve({ ok: false as const, reason: "The preview was closed." })}
+  onApply={(paths) => void applyReplacePreview(paths)}
+  onCancel={closeReplacePreview}
 />
 
 {#if workspaceSwitcherComponent}

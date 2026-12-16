@@ -298,8 +298,17 @@ export function expandReplacement(
 }
 
 /**
- * Replace every match in `source` with the query's replacement. Returns the
- * new text and the number of replacements made.
+ * Limit a replace to some of the matches. Matches are named by their start
+ * offset; any other match is left as it is.
+ */
+export interface ReplaceScope {
+  readonly onlyAt?: ReadonlySet<number>;
+}
+
+/**
+ * Replace every match in `source` with the query's replacement (or only the
+ * matches `scope` names). Returns the new text and the number of replacements
+ * made.
  *
  * Zero-length matches insert the replacement without consuming source text;
  * `RegExpCursor` ensures the position always advances so no infinite loop
@@ -308,6 +317,7 @@ export function expandReplacement(
 export function replaceAllInString(
   source: string,
   query: SearchQuery,
+  scope?: ReplaceScope,
 ): { text: string; count: number } {
   const compiled = compileQuery(query);
   if (!compiled) {
@@ -321,6 +331,9 @@ export function replaceAllInString(
     const cursor = createQueryCursor(text, compiled);
     while (!cursor.next().done) {
       const { from, to, match } = cursor.value;
+      if (scope?.onlyAt && !scope.onlyAt.has(from)) {
+        continue;
+      }
       if (from > writePos) {
         pieces.push(source.slice(writePos, from));
       }
@@ -349,6 +362,7 @@ export function replaceAllInString(
 /**
  * Build CodeMirror change specs for an in-editor replace-all so it dispatches
  * as a single undoable transaction. Each entry is `{ from, to, insert }`.
+ * `scope` keeps only the matches it names.
  *
  * Accepts a CodeMirror {@link Text} (preferred in the editor — no
  * `doc.toString()` + re-split) or a plain string (project / string callers).
@@ -356,6 +370,7 @@ export function replaceAllInString(
 export function buildReplaceAllChanges(
   source: string | Text,
   query: SearchQuery,
+  scope?: ReplaceScope,
 ): { changes: { from: number; to: number; insert: string }[]; count: number } {
   const compiled = compileQuery(query);
   if (!compiled) {
@@ -368,6 +383,9 @@ export function buildReplaceAllChanges(
     const cursor = createQueryCursor(text, compiled);
     while (!cursor.next().done) {
       const { from, to, match } = cursor.value;
+      if (scope?.onlyAt && !scope.onlyAt.has(from)) {
+        continue;
+      }
       const insert = query.regexp
         ? expandReplacement(query.replacement, match, true)
         : query.replacement;

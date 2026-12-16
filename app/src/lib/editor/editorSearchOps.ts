@@ -9,6 +9,7 @@ import {
   createQueryCursor,
   expandReplacement,
   findAllRangesInText,
+  type ReplaceScope,
   type SearchQuery,
 } from "./searchQuery";
 
@@ -333,11 +334,23 @@ export function editorReplaceCurrent(
   return true;
 }
 
-export function editorReplaceAll(view: EditorView | undefined, query: SearchQuery): number {
+/**
+ * Replace every match (or only those `scope` names) as one undoable edit.
+ * A scoped replace whose matches are not all still there changes nothing and
+ * returns 0: the text moved on since the caller listed them.
+ */
+export function editorReplaceAll(
+  view: EditorView | undefined,
+  query: SearchQuery,
+  scope?: ReplaceScope,
+): number {
   if (!view || !query.text) {
     return 0;
   }
-  const { changes, count } = buildQueryReplaceAllChanges(view.state.doc, query);
+  const { changes, count } = buildQueryReplaceAllChanges(view.state.doc, query, scope);
+  if (scope?.onlyAt && count !== scope.onlyAt.size) {
+    return 0;
+  }
   if (changes.length > 0) {
     view.dispatch({ changes, userEvent: "input" });
   }

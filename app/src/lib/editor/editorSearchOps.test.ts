@@ -153,6 +153,15 @@ describe("editorReplaceAll", () => {
     expect(editorReplaceAll(view, query)).toBe(2);
     expect(view.state.doc.toString()).toBe("omega\nbeta omega");
   });
+
+  it("replaces only the named matches, and nothing when one has moved", () => {
+    view = new EditorView({ doc: "alpha alpha alpha", parent: document.body });
+    const query = createSearchQuery({ text: "alpha", replacement: "x" });
+    expect(editorReplaceAll(view, query, { onlyAt: new Set([0, 13]) })).toBe(0);
+    expect(view.state.doc.toString()).toBe("alpha alpha alpha");
+    expect(editorReplaceAll(view, query, { onlyAt: new Set([6]) })).toBe(1);
+    expect(view.state.doc.toString()).toBe("alpha x alpha");
+  });
 });
 
 describe("editor find navigation", () => {

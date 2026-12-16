@@ -516,6 +516,13 @@
     void ps.replaceAll();
   }
 
+  /** Row replace / dismiss and the replace preview, routed to the host. */
+  const projectSearchReplaceActions: import("./overlays/overlayHostTypes").ProjectSearchReplaceActions = {
+    preview: (path) => overlayHost?.projectSearchReplaceActions.preview(path),
+    replace: (path, matchFrom) => overlayHost?.projectSearchReplaceActions.replace(path, matchFrom),
+    dismiss: (path, matchFrom) => overlayHost?.projectSearchReplaceActions.dismiss(path, matchFrom),
+  };
+
   function handleProjectSearchOpenResult(
     path: string,
     match: { line: number; column: number; length: number },
@@ -596,6 +603,7 @@
     onRunSearch: handleProjectSearchRun,
     onReplaceAll: handleProjectSearchReplaceAll,
     onOpenResult: handleProjectSearchOpenResult,
+    replaceActions: projectSearchReplaceActions,
     filters: psPanel.filters,
     onFiltersChange: (patch) => overlayHost?.setProjectSearchFilters(patch),
     dock: psPanel.dock,

@@ -9,7 +9,9 @@
   import { startPointerDrag } from "./pointerDrag";
   import { relativePathFromRoot } from "../services/workspaceTraversal";
   import { emptySet } from "../collections/emptyCollections";
-  import type { ProjectSearchFilters } from "./overlays/overlayHostTypes";
+  import type { ProjectSearchFilters, ProjectSearchReplaceActions } from "./overlays/overlayHostTypes";
+  import { createSearchQuery } from "../editor/searchQuery";
+  import { replacementForMatch } from "../services/projectReplacePreview";
   import {
     DEFAULT_PROJECT_SEARCH_WIDTH_PX,
     MIN_PROJECT_SEARCH_WIDTH_PX,
@@ -61,6 +63,8 @@
     /** "Files to include / exclude" and the ignore-files toggle. */
     filters?: ProjectSearchFilters;
     onFiltersChange?: (patch: Partial<ProjectSearchFilters>) => void;
+    /** Replace preview and per-row replace / dismiss. */
+    replaceActions?: ProjectSearchReplaceActions;
   }
 
   let {
@@ -94,6 +98,7 @@
     onOpenResult,
     filters = { include: "", exclude: "", useIgnoreFiles: true },
     onFiltersChange,
+    replaceActions,
   }: Props = $props();
 
   let isResizing = $state(false);
@@ -122,6 +127,17 @@
   /** Navigation and replacement are disabled when the query is blank or invalid. */
   const canSearch = $derived(query.length > 0 && !queryError);
   const canReplace = $derived(canSearch && results.length > 0);
+  /** Rows show each match as it would read after the replace. */
+  const replacing = $derived(showReplace && canSearch);
+  const replaceQuery = $derived(createSearchQuery({
+    text: query,
+    replacement: replaceValue,
+    caseSensitive,
+    wholeWord,
+    regexp: regex,
+  }));
+  /** Row actions (replace / dismiss) are off while a scan or replace runs. */
+  const rowActions = $derived(replaceActions && !running ? replaceActions : null);
 
   function clampHeight(next: number): number {
     return normalizeConsoleHeightPx(next);
@@ -340,7 +356,29 @@
         event.stopPropagation();
         onClose?.();
         break;
+      case "Delete":
+      case "Backspace":
+        if (rowActions && (row.dataset.psRow === "file" || row.dataset.psRow === "match")) {
+          event.preventDefault();
+          rowActions.dismiss(filePath, rowMatchFrom(row));
+          void tick().then(() => focusRow(current));
+        }
+        break;
+      case "Enter":
+        // Mod+Enter replaces the focused file or match (replace mode only).
+        if ((event.metaKey || event.ctrlKey) && rowActions && replacing
+          && (row.dataset.psRow === "file" || row.dataset.psRow === "match")) {
+          event.preventDefault();
+          event.stopPropagation();
+          rowActions.replace(filePath, rowMatchFrom(row));
+        }
+        break;
     }
+  }
+
+  function rowMatchFrom(row: HTMLElement): number | undefined {
+    const value = row.dataset.psFrom;
+    return value === undefined ? undefined : Number(value);
   }
 
   function openMatch(path: string, match: ProjectSearchMatch, focusEditor: boolean): void {
@@ -368,6 +406,28 @@
     }
   }
 </script>
+
+{#snippet replaceIcon()}
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor"
+    stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.5 5.5h9l-2.5-2.5M13.5 10.5h-9l2.5 2.5" />
+  </svg>
+{/snippet}
+
+{#snippet dismissIcon()}
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor"
+    stroke-width="1.4" stroke-linecap="round">
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </svg>
+{/snippet}
+
+{#snippet previewIcon()}
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor"
+    stroke-width="1.4" stroke-linecap="round">
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M8 2.5v11M4.5 6h2M9.5 6h2M10.5 5v2M4.5 10h2M9.5 10h2M10.5 9v2" />
+  </svg>
+{/snippet}
 
 <section
   class="project-search-panel"
@@ -503,6 +563,18 @@
           >
             Replace All
           </button>
+          {#if replaceActions}
+            <button
+              type="button"
+              class="search-control-btn search-control-btn-wide"
+              disabled={running || !canReplace}
+              title="Review every change as a diff, choose the files, then replace"
+              data-project-replace-preview
+              onclick={() => replaceActions?.preview()}
+            >
+              Preview…
+            </button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -569,6 +641,7 @@
       {#each results as result (result.path)}
         {@const collapsed = isFileCollapsed(result.path)}
         {@const parts = splitPath(result.path)}
+        <div class="ps-row-wrap" role="none">
         <button
           type="button"
           class="ps-file"
@@ -588,11 +661,44 @@
               >●</span>{/if}{#if parts.dir}<span class="ps-file-dir">{parts.dir}</span>{/if}</span>
           <span class="ps-file-count">{result.matches.length}</span>
         </button>
+        {#if rowActions}
+          {@const actions = rowActions}
+          <span class="ps-row-actions">
+            {#if replacing}
+              <button
+                type="button"
+                class="ps-row-action"
+                title="Preview the changes in this file"
+                aria-label={`Preview replace in ${parts.name}`}
+                data-ps-action="preview"
+                onclick={() => actions.preview(result.path)}
+              >{@render previewIcon()}</button>
+              <button
+                type="button"
+                class="ps-row-action"
+                title="Replace in this file (Cmd/Ctrl+Enter)"
+                aria-label={`Replace in ${parts.name}`}
+                data-ps-action="replace"
+                onclick={() => actions.replace(result.path)}
+              >{@render replaceIcon()}</button>
+            {/if}
+            <button
+              type="button"
+              class="ps-row-action"
+              title="Dismiss this file (Delete)"
+              aria-label={`Dismiss ${parts.name}`}
+              data-ps-action="dismiss"
+              onclick={() => actions.dismiss(result.path)}
+            >{@render dismissIcon()}</button>
+          </span>
+        {/if}
+        </div>
         {#if !collapsed}
           <ul class="ps-matches" role="group">
             {#each visibleMatchesFor(result) as match (match.from)}
               {@const snippet = preview(match)}
-              <li role="none">
+              {@const replacementText = replacing ? replacementForMatch(replaceQuery, match) : null}
+              <li role="none" class="ps-row-wrap">
                 <button
                   type="button"
                   class="ps-match"
@@ -601,17 +707,43 @@
                   title={`Line ${match.line}, column ${match.column}`}
                   data-ps-row="match"
                   data-ps-file={result.path}
+                  data-ps-from={match.from}
                   onclick={() => openMatch(result.path, match, false)}
                   onkeydown={(event) => {
-                    if (event.key === "Enter") {
+                    if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
                       event.preventDefault();
                       openMatch(result.path, match, true);
                     }
                   }}
                 >
                   <span class="ps-match-line">{match.line}</span>
-                  <span class="ps-match-text">{snippet.before}<mark>{snippet.hit}</mark>{snippet.after}</span>
+                  <span class="ps-match-text">{snippet.before}{#if replacementText !== null}<del
+                        class="ps-hit-old">{snippet.hit}</del><ins class="ps-hit-new">{replacementText}</ins>{:else}<mark
+                        >{snippet.hit}</mark>{/if}{snippet.after}</span>
                 </button>
+                {#if rowActions}
+                  {@const actions = rowActions}
+                  <span class="ps-row-actions">
+                    {#if replacing}
+                      <button
+                        type="button"
+                        class="ps-row-action"
+                        title="Replace this match (Cmd/Ctrl+Enter)"
+                        aria-label={`Replace match on line ${match.line}`}
+                        data-ps-action="replace"
+                        onclick={() => actions.replace(result.path, match.from)}
+                      >{@render replaceIcon()}</button>
+                    {/if}
+                    <button
+                      type="button"
+                      class="ps-row-action"
+                      title="Dismiss this match (Delete)"
+                      aria-label={`Dismiss match on line ${match.line}`}
+                      data-ps-action="dismiss"
+                      onclick={() => actions.dismiss(result.path, match.from)}
+                    >{@render dismissIcon()}</button>
+                  </span>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -908,6 +1040,62 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+
+  /* Row actions float over the right end of a file or match row. */
+  .ps-row-wrap {
+    position: relative;
+  }
+
+  .ps-row-actions {
+    position: absolute;
+    top: 50%;
+    right: var(--space-2);
+    transform: translateY(-50%);
+    display: none;
+    gap: var(--space-1);
+    padding-left: var(--space-4);
+    background: var(--color-hover);
+    border-radius: var(--radius-sm);
+  }
+
+  .ps-row-wrap:hover > .ps-row-actions,
+  .ps-row-wrap:focus-within > .ps-row-actions {
+    display: flex;
+  }
+
+  .ps-row-action {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+  }
+
+  .ps-row-action:hover,
+  .ps-row-action:focus-visible {
+    background: var(--color-surface-2);
+    color: var(--color-text-primary);
+    outline: none;
+  }
+
+  .ps-hit-old {
+    background: color-mix(in srgb, var(--color-diff-removed) 22%, transparent);
+    color: var(--color-diff-removed);
+    text-decoration: line-through;
+    border-radius: 2px;
+  }
+
+  .ps-hit-new {
+    background: color-mix(in srgb, var(--color-diff-added) 22%, transparent);
+    color: var(--color-diff-added);
+    text-decoration: none;
+    border-radius: 2px;
   }
 
   .ps-match-text mark {

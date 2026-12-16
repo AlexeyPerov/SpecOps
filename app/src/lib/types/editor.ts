@@ -7,7 +7,7 @@
  * SpecOps-native naming only — do not expose raw CodeMirror `EditorView`
  * outside `app/src/lib/editor/`.
  */
-import type { SearchQuery } from "../editor/searchQuery";
+import type { ReplaceScope, SearchQuery } from "../editor/searchQuery";
 import type { ContextId } from "../domain/contracts";
 
 /** Identity of a mounted editor host within a window/route workbench. */
@@ -216,7 +216,8 @@ export type EditorSearchActions = {
   findPrevious: (query: SearchQuery) => EditorActionResult;
   replaceCurrent: (query: SearchQuery) => EditorActionResult;
   replaceAndFindNext: (query: SearchQuery) => EditorActionResult;
-  replaceAll: (query: SearchQuery) => EditorQueryResult<number>;
+  /** One undoable edit; `scope` limits it to some matches (0 when they moved). */
+  replaceAll: (query: SearchQuery, scope?: ReplaceScope) => EditorQueryResult<number>;
   setSearchQuery: (query: SearchQuery) => EditorActionResult;
 };
 

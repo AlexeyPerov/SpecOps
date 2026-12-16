@@ -294,6 +294,16 @@ describe("replaceAllInString", () => {
   });
 });
 
+describe("replace scope", () => {
+  it("replaces only the matches it names", () => {
+    const query = lit("foo", { replacement: "x" });
+    expect(replaceAllInString("foo foo foo", query, { onlyAt: new Set([0, 8]) }))
+      .toEqual({ text: "x foo x", count: 2 });
+    expect(buildReplaceAllChanges("foo foo", query, { onlyAt: new Set([4, 5]) }))
+      .toEqual({ changes: [{ from: 4, to: 7, insert: "x" }], count: 1 });
+  });
+});
+
 describe("buildReplaceAllChanges", () => {
   it("builds change specs for a single transaction", () => {
     const { changes, count } = buildReplaceAllChanges(

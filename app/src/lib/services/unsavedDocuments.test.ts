@@ -44,27 +44,53 @@ describe("collectUnsavedWorkspaceDocuments", () => {
 describe("replaceInOpenDocument", () => {
   const query = createSearchQuery({ text: "foo", replacement: "bar" });
 
+  function hostWith(text: string, replaceAll: ReturnType<typeof vi.fn>) {
+    return {
+      actions: { search: { replaceAll } },
+      queries: { document: { getDocumentContent: () => ({ ok: true as const, value: text }) } },
+    } as never;
+  }
+
   it("edits through a mounted editor so the change can be undone there", () => {
     const replaceAll = vi.fn(() => ({ ok: true as const, value: 2 }));
     const setContent = vi.fn();
-    const count = replaceInOpenDocument("ctx" as never, "doc", query, {
-      getHost: () => ({ actions: { search: { replaceAll } } }) as never,
-      getContent: () => "foo foo",
+    const outcome = replaceInOpenDocument("ctx" as never, "doc", query, {
+      getHost: () => hostWith("foo foo", replaceAll),
+      getContent: () => "stale store text",
       setContent,
     });
-    expect(count).toBe(2);
-    expect(replaceAll).toHaveBeenCalledWith(query);
+    expect(outcome).toEqual({
+      ok: true,
+      count: 2,
+      content: "bar bar",
+      changes: [{ from: 0, to: 3, insert: "bar" }, { from: 4, to: 7, insert: "bar" }],
+    });
+    expect(replaceAll).toHaveBeenCalledWith(query, undefined);
     expect(setContent).not.toHaveBeenCalled();
   });
 
   it("updates the stored text when no editor shows the document", () => {
     const setContent = vi.fn();
     const deps = { getHost: () => null, getContent: () => "foo x foo", setContent };
-    expect(replaceInOpenDocument("ctx" as never, "doc", query, deps)).toBe(2);
+    expect(replaceInOpenDocument("ctx" as never, "doc", query, deps)).toMatchObject({ ok: true, count: 2 });
     expect(setContent).toHaveBeenCalledWith("ctx", "doc", "bar x bar");
     setContent.mockClear();
-    expect(replaceInOpenDocument("ctx" as never, "doc", query, { ...deps, getContent: () => "none" })).toBe(0);
-    expect(replaceInOpenDocument("ctx" as never, "doc", query, { ...deps, getContent: () => null })).toBe(0);
+    expect(replaceInOpenDocument("ctx" as never, "doc", query, { ...deps, getContent: () => "none" }))
+      .toEqual({ ok: false, reason: "no-matches" });
+    expect(replaceInOpenDocument("ctx" as never, "doc", query, { ...deps, getContent: () => null }))
+      .toEqual({ ok: false, reason: "gone" });
+    expect(setContent).not.toHaveBeenCalled();
+  });
+
+  it("replaces only the listed matches, and nothing when one of them moved", () => {
+    const setContent = vi.fn();
+    const deps = { getHost: () => null, getContent: () => "foo x foo", setContent };
+    expect(replaceInOpenDocument("ctx" as never, "doc", query, deps, { onlyAt: new Set([6]) }))
+      .toMatchObject({ ok: true, count: 1, content: "foo x bar" });
+    expect(setContent).toHaveBeenCalledWith("ctx", "doc", "foo x bar");
+    setContent.mockClear();
+    expect(replaceInOpenDocument("ctx" as never, "doc", query, deps, { onlyAt: new Set([0, 5]) }))
+      .toEqual({ ok: false, reason: "stale" });
     expect(setContent).not.toHaveBeenCalled();
   });
 });

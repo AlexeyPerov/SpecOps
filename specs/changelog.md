@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16 14:12 MSK — Ctrl+Tab switches tabs on macOS again
+
+- Ctrl+Tab / Ctrl+Shift+Tab are back as next/previous tab on macOS, beside Cmd+Shift+] / [ (they stopped working when macOS switched to its own bindings only). They are alternate default chords, like F3 for Find Next: not listed in Settings, reported by the conflict check, and replaced when the user rebinds the command on macOS.
+- Validation: keymap tests for both chords on macOS. All 361 frontend test files / 3639 tests pass; Svelte/TypeScript checks report zero errors or warnings. Not checked in the desktop app.
+
 ## 2026-12-16 14:07 MSK — Search UX: panel docking, live match count, find in Markdown preview, Find Previous on macOS
 
 - Find in Project can sit under the editor, as before, or in a column beside it, between the editor and the project panel. A new button in the search row moves it. In the side position the panel is full height, resizes by dragging its left edge (double-click resets the width), and wraps its controls under the query field. Where it is docked, its height and its width are kept between launches (`project-search-prefs.json` in the app data folder); the height used to reset every session.

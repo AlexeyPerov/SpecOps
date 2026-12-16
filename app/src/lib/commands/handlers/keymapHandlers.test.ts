@@ -256,7 +256,9 @@ describe("expandPlatformKeymaps", () => {
     expect(mac["Alt+arrowup"]).toBe("edit.moveLineUp");
     expect(mac["Meta+Shift+]"]).toBe("tab.next");
     expect(mac["Ctrl+s"]).toBeUndefined();
-    expect(mac["Ctrl+tab"]).toBeUndefined();
+    expect(mac["Ctrl+n"]).toBeUndefined();
+    // Alternate default chord on macOS.
+    expect(mac["Ctrl+tab"]).toBe("tab.next");
 
     const windows = expandPlatformKeymaps(commandDefinitions, "windows");
     expect(windows["Ctrl+s"]).toBe("file.save");
@@ -507,13 +509,24 @@ describe("keymapCommandForEvent", () => {
     });
   });
 
+  it("keeps Ctrl+Tab / Ctrl+Shift+Tab for next/previous tab on macOS", () => {
+    onMac(() => {
+      expect(keymapCommandForEvent(keyboardEvent({ key: "Tab", ctrlKey: true }))).toBe("tab.next");
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "Tab", ctrlKey: true, shiftKey: true })),
+      ).toBe("tab.previous");
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "]", metaKey: true, shiftKey: true })),
+      ).toBe("tab.next");
+    });
+  });
+
   it("uses only the current platform's bindings", () => {
     onMac(() => {
       // Windows bindings; on macOS these are text-editing keys.
       for (const key of ["n", "p", "f", "d", "o", "l", "s", "z"]) {
         expect(keymapCommandForEvent(keyboardEvent({ key, ctrlKey: true })), `Ctrl+${key}`).toBeNull();
       }
-      expect(keymapCommandForEvent(keyboardEvent({ key: "Tab", ctrlKey: true }))).toBeNull();
       expect(keymapCommandForEvent(keyboardEvent({ key: "s", metaKey: true }))).toBe("file.save");
       // Ctrl chords that are macOS bindings still apply.
       expect(keymapCommandForEvent(keyboardEvent({ key: " ", ctrlKey: true }))).toBe(

@@ -336,6 +336,7 @@ export const commandDefinitions: CommandDefinition[] = [
     category: "Tab",
     paletteIntent: "palette",
     binding: { mac: "Cmd+Shift+]", windows: "Ctrl+Tab" },
+    alternateBindings: { mac: ["Ctrl+Tab"] },
   },
   {
     id: "tab.previous",
@@ -344,6 +345,7 @@ export const commandDefinitions: CommandDefinition[] = [
     category: "Tab",
     paletteIntent: "palette",
     binding: { mac: "Cmd+Shift+[", windows: "Ctrl+Shift+Tab" },
+    alternateBindings: { mac: ["Ctrl+Shift+Tab"] },
   },
   {
     id: "edit.undo",

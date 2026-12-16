@@ -301,6 +301,23 @@ describe("createEditorWorkbenchRuntime", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it("finds a mounted editor for a document in any pane of a context", () => {
+    const runtime = createEditorWorkbenchRuntime({
+      getActiveContextId: () => "tabs-default",
+      getActivePaneId: () => "pane-a",
+      getActiveDocumentId: () => "doc-1",
+    });
+    dispose = () => runtime.dispose();
+    const inPaneB: EditorHostIdentity = { contextId: "tabs-default", paneId: "pane-b", documentId: "doc-2", generation: 1 };
+    const otherContext: EditorHostIdentity = { contextId: "ws-7", paneId: "pane-a", documentId: "doc-3", generation: 1 };
+    const hostB = makeHost(inPaneB);
+    runtime.registerHost(hostB);
+    runtime.registerHost(makeHost(otherContext));
+    expect(runtime.getHostForDocument("tabs-default", "doc-2")).toBe(hostB);
+    expect(runtime.getHostForDocument("tabs-default", "doc-3")).toBeNull();
+    expect(runtime.getHostForDocument("tabs-default", "doc-missing")).toBeNull();
+  });
+
   it("forwards document changes of the active host only", () => {
     const runtime = createEditorWorkbenchRuntime({
       getActiveContextId: () => "tabs-default",

@@ -56,6 +56,12 @@
     searchWorkspaceNative,
   } from "../../services/nativeWorkspaceSearch";
   import { listWorkspaceFilesNative } from "../../services/nativeWorkspaceListing";
+  import {
+    collectUnsavedWorkspaceDocuments,
+    replaceInOpenDocument,
+  } from "../../services/unsavedDocuments";
+  import { appState } from "../../state/appState";
+  import { getContextSnapshotById } from "../../state/appState/contextHelpers";
   import { escapeRegexForSearch } from "../../editor/searchQuery";
   import { onDestroy, onMount } from "svelte";
   import {
@@ -292,6 +298,15 @@
     openAndActivatePath: (path) => openAndActivatePath(path),
     searchWorkspaceNative: isNativeSearchAvailable() ? searchWorkspaceNative : undefined,
     listCatalogFiles: isNativeSearchAvailable() ? listWorkspaceFilesNative : undefined,
+    getUnsavedDocuments: (root) => collectUnsavedWorkspaceDocuments(appState.getSnapshot(), root),
+    replaceInOpenDocument: (contextId, documentId, query) =>
+      replaceInOpenDocument(contextId, documentId, query, {
+        getHost: (ctx, docId) => getEditorWorkbench().getHostForDocument(ctx, docId),
+        getContent: (ctx, docId) =>
+          getContextSnapshotById(appState.getSnapshot(), ctx)
+            ?.documents.find((document) => document.id === docId)?.content ?? null,
+        setContent: (ctx, docId, content) => appState.setDocumentContentForContext(ctx, docId, content),
+      }),
     setProjectSearchResults: (results) => {
       projectSearchResults = results;
     },

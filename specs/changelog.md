@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-16 14:16 MSK — Find in Project searches unsaved editor text
+
+- Open files with unsaved changes are searched in their editor text instead of the copy on disk, for both the native engine and the JavaScript fallback. Their results come from the same engine as in-file Find, so opening one selects the text you see. Disk results for those files are dropped, including matches that no longer exist after the edit. Include/exclude patterns and the skipped folders and binary formats still apply. Edited files that would be left out of the disk scan (for example gitignored ones) are still searched, because they are open.
+- Such files carry a "●" marker in the result list, and the status line counts them: "N results in M files (K unsaved, …)".
+- Replace All changes unsaved files in their editors, as one undoable edit, and leaves them unsaved. It no longer skips them, and it never writes their disk copies. Files with no mounted editor get the new text in the stored document. The confirmation and the final status say how many files were changed this way ("save to keep").
+- The editor runtime can now find a mounted editor for a given document in any pane (`getHostForDocument`).
+- Validation: new tests cover collecting unsaved workspace documents, replacing through a mounted editor or the stored text, search merging for the native and JavaScript paths (stale disk hits dropped, filters applied, status counts), Replace All for unsaved files, editor lookup by document and the result marker. All 362 frontend test files / 3,648 tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. The desktop app was not rebuilt or checked on screen.
+
 ## 2026-12-16 14:12 MSK — Ctrl+Tab switches tabs on macOS again
 
 - Ctrl+Tab / Ctrl+Shift+Tab are back as next/previous tab on macOS, beside Cmd+Shift+] / [ (they stopped working when macOS switched to its own bindings only). They are alternate default chords, like F3 for Find Next: not listed in Settings, reported by the conflict check, and replaced when the user rebinds the command on macOS.

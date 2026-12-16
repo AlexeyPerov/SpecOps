@@ -21,6 +21,7 @@ import type { EditorWorkbenchRuntime } from "../../editor/editorWorkbenchRuntime
 import type { WorkspaceFileCatalogRegistry } from "../../services/workspaceFileCatalogRegistry";
 import {
   compareSearchResultPaths,
+  computeFileMatches,
   searchInProject,
   totalMatchCount,
   MAX_SEARCH_TOTAL_MATCHES,
@@ -30,6 +31,10 @@ import {
 import { replaceInProjectFile } from "../../services/projectFileOps";
 import { compileSearchGlobs } from "../../services/ignorePatterns";
 import type { searchWorkspaceNative } from "../../services/nativeWorkspaceSearch";
+import type { UnsavedDocument } from "../../services/unsavedDocuments";
+import type { ContextId } from "../../domain/contracts";
+import { isKnownBinaryPath } from "../../services/fileContentKind";
+import { shouldSkipCatalogPath } from "../../services/workspaceFileCatalog";
 import {
   enumerateCatalogWorkspaceFiles,
   relativePathFromRoot,
@@ -51,7 +56,7 @@ import {
   openActivePathInPane,
 } from "../../services/openActivePath";
 import { collectImmediateSubfolders } from "../../services/workspaceSubfolders";
-import { normalizePathSync } from "../../services/diskFingerprint";
+import { normalizePathForStorage, normalizePathSync } from "../../services/diskFingerprint";
 import { openFolderDialog } from "../../services/fileSystem";
 import { appState } from "../../state/appState";
 
@@ -95,6 +100,13 @@ export interface OverlayHostHandlersDeps {
    * the JavaScript scan over the file catalog is used.
    */
   searchWorkspaceNative?: typeof searchWorkspaceNative;
+  /**
+   * Open documents with unsaved edits inside `root`: their editor text is
+   * searched instead of the file on disk.
+   */
+  getUnsavedDocuments?: (root: string) => UnsavedDocument[];
+  /** Replace inside an open document without saving it; returns the count. */
+  replaceInOpenDocument?: (contextId: ContextId, documentId: string, query: SearchQuery) => number;
   /** Workspace file listing for searches that include ignored files (default: JavaScript walk). */
   listCatalogFiles?: (
     root: string,
@@ -245,13 +257,51 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     const largeSuffix = summary.skippedLarge ? `, ${summary.skippedLarge} over 4 MB skipped` : "";
     const directorySuffix = summary.unreadableFolders
       ? `, ${summary.unreadableFolders} folders unreadable` : "";
+    const unsavedFiles = summary.results.filter((result) => result.unsaved).length;
+    const resultNotes = [
+      ...(unsavedFiles > 0 ? [`${unsavedFiles} unsaved`] : []),
+      ...(summary.filtered ? ["filtered"] : []),
+    ];
+    const resultNotesSuffix = resultNotes.length > 0 ? ` (${resultNotes.join(", ")})` : "";
     const timeSuffix = summary.elapsedMs !== undefined
       ? ` · ${(summary.elapsedMs / 1000).toFixed(summary.elapsedMs < 10_000 ? 2 : 1)} s` : "";
     return matches === 0
       ? `No results in ${summary.scannedFiles} file${summary.scannedFiles === 1 ? "" : "s"}${filterSuffix}${unreadableSuffix}${largeSuffix}${directorySuffix}${timeSuffix}`
-      : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${filterSuffix}${
+      : `${matches} result${matches === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}${resultNotesSuffix}${
           summary.truncated ? " (limit reached — refine the search to see all matches)" : ""
         }${unreadableSuffix}${largeSuffix}${directorySuffix}${timeSuffix}`;
+  }
+
+  /**
+   * Search open documents with unsaved edits in their editor text. `keys`
+   * holds every such file the search covers (normalized), matching or not,
+   * so their stale disk copies are left out of the scan results.
+   */
+  function searchUnsavedDocuments(
+    root: string,
+    query: SearchQuery,
+    state: ProjectSearchQueryState,
+  ): { results: ProjectSearchResult[]; keys: Set<string> } {
+    const keys = new Set<string>();
+    const results: ProjectSearchResult[] = [];
+    const documents = deps.getUnsavedDocuments?.(root) ?? [];
+    if (documents.length === 0) {
+      return { results, keys };
+    }
+    const include = compileSearchGlobs(state.include ?? "");
+    const exclude = compileSearchGlobs(state.exclude ?? "");
+    for (const document of documents) {
+      const key = normalizePathSync(document.path);
+      const relative = relativePathFromRoot(document.path, root);
+      if ((include && !include(relative)) || (exclude && exclude(relative))) continue;
+      if (shouldSkipCatalogPath(root, key) || isKnownBinaryPath(document.path)) continue;
+      keys.add(key);
+      const matches = computeFileMatches(document.content, query);
+      if (matches.length > 0) {
+        results.push({ path: normalizePathForStorage(document.path), matches, unsaved: true });
+      }
+    }
+    return { results, keys };
   }
 
   async function runProjectSearch(state: ProjectSearchQueryState): Promise<void> {
@@ -278,6 +328,14 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     let catalogTimer: ReturnType<typeof setTimeout> | undefined;
     const stream = createResultStream(isCurrent);
     try {
+      // Unsaved editor text first; the disk copies of those files are dropped.
+      const unsaved = searchUnsavedDocuments(root, query, state);
+      const isOnDiskOnly = (path: string) => !unsaved.keys.has(normalizePathSync(path));
+      const withUnsaved = (results: readonly ProjectSearchResult[]) =>
+        [...results.filter((result) => isOnDiskOnly(result.path)), ...unsaved.results]
+          .sort(compareSearchResultPaths);
+      for (const result of unsaved.results) stream.add(result);
+
       // Native engine first: it walks the workspace itself (no catalog wait)
       // and searches in parallel. Patterns it cannot express fall through to
       // the JavaScript scan below.
@@ -288,7 +346,9 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           exclude: state.exclude,
           useIgnoreFiles: state.useIgnoreFiles,
           isCancelled: () => !isCurrent(),
-          onFileResult: (result) => stream.add(result),
+          onFileResult: (result) => {
+            if (isOnDiskOnly(result.path)) stream.add(result);
+          },
           onProgress: (scannedFiles) => {
             if (isCurrent()) stream.progress(scannedFiles);
           },
@@ -296,9 +356,11 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         stream.dispose();
         if (!isCurrent()) return;
         if (native.kind === "done") {
-          deps.setProjectSearchResults(native.results);
+          const results = withUnsaved(native.results);
+          deps.setProjectSearchResults(results);
           deps.setProjectSearchStatus(finalStatus({
             ...native,
+            results,
             filtered: Boolean(compileSearchGlobs(state.include ?? "") || compileSearchGlobs(state.exclude ?? "")),
           }));
           return;
@@ -345,6 +407,9 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
           return;
         }
       }
+      if (paths && unsaved.keys.size > 0) {
+        paths = paths.filter(isOnDiskOnly);
+      }
       stream.setTotal(paths ? paths.length : null);
       stream.showStart();
       let scannedCount = 0;
@@ -372,9 +437,12 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         deps.setProjectSearchStatus(outcome.reason);
         return;
       }
-      deps.setProjectSearchResults(outcome.results);
+      const results = withUnsaved(outcome.results);
+      deps.setProjectSearchResults(results);
       deps.setProjectSearchStatus(finalStatus({
         ...outcome,
+        results,
+        scannedFiles: outcome.scannedFiles + unsaved.keys.size,
         filtered: filtered !== null,
         unreadableFolders,
       }));
@@ -417,10 +485,15 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     }
     const totalFiles = results.length;
     const totalMatches = totalMatchCount(results);
+    const unsavedCount = results.filter((result) => result.unsaved).length;
     const confirmationGeneration = deps.getProjectSearchGeneration();
     const confirmed = await requestConfirm({
       title: "Replace in Project",
-      message: `Replace ${totalMatches} match${totalMatches === 1 ? "" : "es"} in ${totalFiles} file${totalFiles === 1 ? "" : "s"}?`,
+      message: `Replace ${totalMatches} match${totalMatches === 1 ? "" : "es"} in ${totalFiles} file${totalFiles === 1 ? "" : "s"}?${
+        unsavedCount > 0 && deps.replaceInOpenDocument
+          ? ` ${unsavedCount} file${unsavedCount === 1 ? " has" : "s have"} unsaved changes: ${unsavedCount === 1 ? "it is" : "they are"} changed in the editor and stay unsaved.`
+          : ""
+      }`,
       confirmLabel: "Replace All",
       danger: true,
       // Beside the panel's Replace All button when it is on screen (the
@@ -437,6 +510,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
     let files = 0;
     let failures = 0;
     let skippedDirty = 0;
+    let replacedUnsaved = 0;
     let skippedNonUtf8 = 0;
     let cancelled = false;
     // P03-08-31: the replace loop is a long mutation; report progress so the
@@ -462,7 +536,16 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
         // document is dirty across any context, and count them for status.
         const decision = decideReplaceAllForPath(result.path);
         if (decision.kind === "skip-dirty") {
-          skippedDirty += 1;
+          // The search showed this file's editor text: replace there (one
+          // undoable edit), leave it unsaved, and never touch the disk copy.
+          const count = deps.replaceInOpenDocument?.(decision.contextId, decision.documentId, query) ?? 0;
+          if (count > 0) {
+            replaced += count;
+            files += 1;
+            replacedUnsaved += 1;
+          } else {
+            skippedDirty += 1;
+          }
           continue;
         }
         const outcome = await replaceInProjectFile(root, result.path, query);
@@ -489,6 +572,8 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       }
       deps.setProjectSearchStatus(
         `Replaced ${replaced} occurrence(s) in ${files} file(s)${
+          replacedUnsaved > 0 ? ` (${replacedUnsaved} in unsaved editors — save to keep)` : ""
+        }${
           failures > 0 ? `; ${failures} file(s) failed` : ""
         }${skippedDirty > 0 ? `; skipped ${skippedDirty} file(s) with unsaved changes` : ""}${
           skippedNonUtf8 > 0 ? `; skipped ${skippedNonUtf8} non-UTF-8 file(s)` : ""
@@ -497,6 +582,7 @@ export function createOverlayHostHandlers(deps: OverlayHostHandlersDeps) {
       deps.notify(
         [
           `Replaced ${replaced} occurrence(s) in ${files} file(s).`,
+          replacedUnsaved > 0 ? `${replacedUnsaved} unsaved file(s) changed in the editor; save to keep.` : "",
           skippedDirty > 0 ? `Skipped ${skippedDirty} with unsaved changes.` : "",
           skippedNonUtf8 > 0 ? `Skipped ${skippedNonUtf8} non-UTF-8 file(s).` : "",
         ]

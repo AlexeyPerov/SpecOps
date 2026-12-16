@@ -99,6 +99,8 @@ export interface ProjectSearchResult {
   /** Absolute path of the file. */
   path: string;
   matches: ProjectSearchMatch[];
+  /** Matches come from an open editor with unsaved changes, not the file on disk. */
+  unsaved?: boolean;
 }
 
 export interface SearchInProjectOptions {

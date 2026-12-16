@@ -3,6 +3,7 @@ import {
   findDocumentByNormalizedPathAllContexts,
 } from "../state/appState/contextHelpers";
 import { normalizePathSync } from "./diskFingerprint";
+import type { ContextId } from "../domain/contracts";
 import type { DocumentLineEnding } from "./textEncoding";
 
 /**
@@ -12,7 +13,7 @@ import type { DocumentLineEnding } from "./textEncoding";
  */
 export type ReplaceAllFileDecision =
   | { kind: "proceed" }
-  | { kind: "skip-dirty"; contextId: string; documentId: string };
+  | { kind: "skip-dirty"; contextId: ContextId; documentId: string };
 
 /**
  * Inspect any open document for `filePath` across all contexts and decide

@@ -41,8 +41,12 @@ vi.mock("../../services/projectFileOps", () => ({
   })),
 }));
 
+const replaceSync = vi.hoisted(() => ({ dirtyPaths: new Set<string>() }));
 vi.mock("../../services/projectReplaceSync", () => ({
-  decideReplaceAllForPath: () => ({ kind: "replace" }),
+  decideReplaceAllForPath: (path: string) =>
+    replaceSync.dirtyPaths.has(path)
+      ? { kind: "skip-dirty", contextId: "ctx", documentId: `doc:${path}` }
+      : { kind: "replace" },
   syncOpenDocumentAfterReplace: vi.fn(),
 }));
 
@@ -618,5 +622,113 @@ describe("native workspace search", () => {
     }));
     await handlers.runProjectSearch(QUERY);
     expect(setProjectSearchStatus.mock.calls.at(-1)).toEqual(["Search failed: The workspace folder is not available."]);
+  });
+});
+
+describe("unsaved editor text in Find in Project", () => {
+  const QUERY = { text: "foo", replacement: "bar", caseSensitive: false, wholeWord: false, regex: false };
+  const diskMatch = { line: 1, column: 1, lineText: "foo on disk", from: 0, to: 3, length: 3 };
+  const unsavedDocs = [
+    { path: "/tmp/ws/a.ts", content: "x\nedited foo foo", contextId: "ctx" as never, documentId: "doc-a" },
+    { path: "/tmp/ws/gone.ts", content: "no match here", contextId: "ctx" as never, documentId: "doc-g" },
+    { path: "/tmp/ws/vendor/v.ts", content: "foo", contextId: "ctx" as never, documentId: "doc-v" },
+  ];
+
+  it("searches unsaved editors instead of their disk copies (native engine)", async () => {
+    const published: string[][] = [];
+    const searchWorkspaceNative = vi.fn(async (_root: string, _query: unknown, options: {
+      onFileResult?: (result: ProjectSearchResult) => void;
+    }) => {
+      options.onFileResult?.({ path: "/tmp/ws/a.ts", matches: [diskMatch] });
+      options.onFileResult?.({ path: "/tmp/ws/gone.ts", matches: [diskMatch] });
+      options.onFileResult?.({ path: "/tmp/ws/c.ts", matches: [diskMatch] });
+      return {
+        kind: "done" as const,
+        results: [
+          { path: "/tmp/ws/a.ts", matches: [diskMatch] },
+          { path: "/tmp/ws/c.ts", matches: [diskMatch] },
+          { path: "/tmp/ws/gone.ts", matches: [diskMatch] },
+        ],
+        scannedFiles: 3, skippedLarge: 0, skippedBinary: 0, unreadableFiles: 0,
+        truncated: false, cancelled: false, elapsedMs: 5,
+      };
+    });
+    const setProjectSearchResults = vi.fn((results: ProjectSearchResult[]) => published.push(results.map((r) => r.path)));
+    const setProjectSearchStatus = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({
+      searchWorkspaceNative: searchWorkspaceNative as never,
+      getUnsavedDocuments: () => unsavedDocs,
+      setProjectSearchResults,
+      setProjectSearchStatus,
+    }));
+    await handlers.runProjectSearch({ ...QUERY, exclude: "vendor" });
+    const final = setProjectSearchResults.mock.calls.at(-1)![0];
+    expect(final.map((r) => r.path)).toEqual(["/tmp/ws/a.ts", "/tmp/ws/c.ts"]);
+    // a.ts: two matches on line 2 of the edited text, flagged unsaved; gone.ts
+    // no longer matches in the editor, so its disk hit is dropped.
+    expect(final[0]).toMatchObject({ unsaved: true, matches: [{ line: 2, column: 8 }, { line: 2, column: 12 }] });
+    expect(final[1]!.unsaved).toBeUndefined();
+    expect(published.some((paths) => paths.includes("/tmp/ws/gone.ts"))).toBe(false);
+    expect(setProjectSearchStatus.mock.calls.at(-1)![0]).toBe("3 results in 2 files (1 unsaved, filtered) · 0.01 s");
+  });
+
+  it("leaves unsaved files out of the JavaScript disk scan", async () => {
+    const searchInProjectMock = vi.mocked(searchInProject);
+    searchInProjectMock.mockReset();
+    searchInProjectMock.mockResolvedValue({ ok: true, results: [], truncated: false, scannedFiles: 1, unreadableFiles: 0 });
+    const setProjectSearchResults = vi.fn();
+    const handlers = createOverlayHostHandlers(makeDeps({
+      getActiveWorkspaceRoot: () => "/tmp/ws",
+      getUnsavedDocuments: () => unsavedDocs.slice(0, 1),
+      getWorkspaceFileCatalogRegistry: () =>
+        ({
+          getActive: () => ({
+            getSnapshot: () => ({
+              status: "ready",
+              entries: [{ absolutePath: "/tmp/ws/a.ts" }, { absolutePath: "/tmp/ws/b.ts" }],
+              partialErrors: [],
+            }),
+          }),
+          ensureReady: vi.fn(),
+          waitForReady: vi.fn(async () => {}),
+        }) as never,
+      setProjectSearchResults,
+    }));
+    await handlers.runProjectSearch(QUERY);
+    expect(searchInProjectMock.mock.calls[0]![2]!.files).toEqual(["/tmp/ws/b.ts"]);
+    expect(setProjectSearchResults.mock.calls.at(-1)![0]).toEqual([
+      expect.objectContaining({ path: "/tmp/ws/a.ts", unsaved: true }),
+    ]);
+  });
+
+  it("Replace All changes unsaved files in their editors, not on disk", async () => {
+    const { replaceInProjectFile } = await import("../../services/projectFileOps");
+    const replaceOnDisk = vi.mocked(replaceInProjectFile);
+    replaceOnDisk.mockClear();
+    replaceSync.dirtyPaths.add("/tmp/ws/a.ts");
+    try {
+      const replaceInOpenDocument = vi.fn(() => 2);
+      const notify = vi.fn();
+      const setProjectSearchStatus = vi.fn();
+      const { requestConfirm } = await import("../../services/confirmDialogUi");
+      vi.mocked(requestConfirm).mockClear();
+      const handlers = createOverlayHostHandlers(makeDeps({ replaceInOpenDocument, notify, setProjectSearchStatus }));
+      await handlers.replaceAllInProjectWithResults(
+        QUERY,
+        [
+          { path: "/tmp/ws/a.ts", matches: [diskMatch, diskMatch], unsaved: true },
+          { path: "/tmp/ws/b.ts", matches: [diskMatch] },
+        ],
+        async () => {},
+      );
+      expect(vi.mocked(requestConfirm).mock.calls[0]![0].message).toContain("1 file has unsaved changes");
+      expect(replaceInOpenDocument).toHaveBeenCalledWith("ctx", "doc:/tmp/ws/a.ts", expect.objectContaining({ text: "foo", replacement: "bar" }));
+      expect(replaceOnDisk.mock.calls.map((call) => call[1])).toEqual(["/tmp/ws/b.ts"]);
+      expect(setProjectSearchStatus.mock.calls.at(-1)![0]).toBe(
+        "Replaced 3 occurrence(s) in 2 file(s) (1 in unsaved editors — save to keep)",
+      );
+    } finally {
+      replaceSync.dirtyPaths.clear();
+    }
   });
 });

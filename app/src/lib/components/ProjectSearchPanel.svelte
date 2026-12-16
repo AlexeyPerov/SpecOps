@@ -581,7 +581,11 @@
           onclick={() => toggleFile(result.path)}
         >
           <span class="ps-file-toggle" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-          <span class="ps-file-path"><span class="ps-file-name">{parts.name}</span>{#if parts.dir}<span class="ps-file-dir">{parts.dir}</span>{/if}</span>
+          <span class="ps-file-path"><span class="ps-file-name">{parts.name}</span>{#if result.unsaved}<span
+                class="ps-file-unsaved"
+                title="Unsaved changes: matches come from the open editor"
+                aria-label="unsaved"
+              >●</span>{/if}{#if parts.dir}<span class="ps-file-dir">{parts.dir}</span>{/if}</span>
           <span class="ps-file-count">{result.matches.length}</span>
         </button>
         {#if !collapsed}
@@ -838,6 +842,12 @@
   .ps-file-name {
     color: var(--color-text-primary);
     font-weight: 600;
+  }
+
+  .ps-file-unsaved {
+    margin-left: var(--space-3);
+    color: var(--color-accent);
+    font-size: var(--font-size-xs);
   }
 
   .ps-file-dir {

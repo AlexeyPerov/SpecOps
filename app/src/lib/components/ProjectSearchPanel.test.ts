@@ -146,4 +146,17 @@ describe("workspace search panel", () => {
     side.host.querySelector<HTMLButtonElement>("[data-ps-dock-toggle]")!.click();
     expect(onDockChange).toHaveBeenLastCalledWith("bottom");
   });
+
+  it("marks files whose results come from unsaved editor text", () => {
+    const { host } = mountComponent(ProjectSearchPanel, {
+      workspaceRoot: "/ws", query: "foo",
+      results: [
+        { path: "/ws/a.ts", unsaved: true, matches: [match(1, 1, "foo")] },
+        { path: "/ws/b.ts", matches: [match(1, 1, "foo")] },
+      ],
+    });
+    const rows = host.querySelectorAll(".ps-file");
+    expect(rows[0]!.querySelector(".ps-file-unsaved")?.getAttribute("title")).toContain("Unsaved changes");
+    expect(rows[1]!.querySelector(".ps-file-unsaved")).toBeNull();
+  });
 });

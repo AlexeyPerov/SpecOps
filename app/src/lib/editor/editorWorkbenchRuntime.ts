@@ -43,6 +43,11 @@ type HostEntry = {
 export type EditorWorkbenchRuntime = {
   registerHost: (host: EditorHost) => EditorHostRegistration;
   getActiveHost: () => EditorHost | null;
+  /**
+   * A mounted editor for `documentId` in `contextId` (the active pane's when
+   * it shows the document), or null when no editor holds it right now.
+   */
+  getHostForDocument: (contextId: ContextId, documentId: string) => EditorHost | null;
   /** Flat runner facade for the active host (command handlers / find panel). */
   getActiveRunner: () => EditorCommandRunner | null;
   publishCursorStatus: (
@@ -111,6 +116,23 @@ export function createEditorWorkbenchRuntime(
     }
     const entry = getDocumentMap(paneKey(contextId, paneId))?.get(documentId);
     return entry ? entry.host : null;
+  }
+
+  function getHostForDocument(contextId: ContextId, documentId: string): EditorHost | null {
+    if (disposed) {
+      return null;
+    }
+    const active = getActiveHost();
+    if (active && active.identity.contextId === contextId && active.identity.documentId === documentId) {
+      return active;
+    }
+    const prefix = `${contextId}:`;
+    for (const [key, docMap] of hostsByPaneDocument) {
+      if (!key.startsWith(prefix)) continue;
+      const entry = docMap.get(documentId);
+      if (entry) return entry.host;
+    }
+    return null;
   }
 
   function registerHost(host: EditorHost): EditorHostRegistration {
@@ -230,6 +252,7 @@ export function createEditorWorkbenchRuntime(
   return {
     registerHost,
     getActiveHost,
+    getHostForDocument,
     getActiveRunner,
     publishCursorStatus,
     subscribeCursorStatus,

@@ -135,6 +135,15 @@ export function expandPlatformKeymaps(
       keymap[token] = definition.id;
     }
   }
+  // Alternate chords never take a chord another command's binding owns.
+  for (const definition of definitions) {
+    for (const alternate of definition.alternateBindings?.[platform] ?? []) {
+      const token = bindingToKeymapToken(alternate, platform);
+      if (token && !(token in keymap)) {
+        keymap[token] = definition.id;
+      }
+    }
+  }
   return keymap;
 }
 
@@ -161,7 +170,15 @@ export function mergeCommandDefinitionsWithOverrides(
     if (!binding) {
       return definition;
     }
-    return { ...definition, binding };
+    const override = overrides[definition.id];
+    let alternateBindings = definition.alternateBindings;
+    if (alternateBindings && (override?.mac || override?.windows)) {
+      // An overridden platform drops its default alternates with the default.
+      alternateBindings = { ...alternateBindings };
+      if (override.mac) delete alternateBindings.mac;
+      if (override.windows) delete alternateBindings.windows;
+    }
+    return { ...definition, binding, alternateBindings };
   });
 }
 

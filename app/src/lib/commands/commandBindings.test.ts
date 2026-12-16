@@ -46,6 +46,16 @@ describe("commandBindings", () => {
     expect(expandPlatformKeymaps(merged, "windows")["Ctrl+s"]).toBe("file.save");
   });
 
+  it("reports conflicts with alternate default chords", () => {
+    const merged = mergeCommandDefinitionsWithOverrides(commandDefinitions, {});
+    // F3 is Find Next's alternate chord on macOS.
+    expect(findKeymapConflict(merged, "file.save", "F3", "mac")).toBe("edit.findNext");
+    const rebound = mergeCommandDefinitionsWithOverrides(commandDefinitions, {
+      "edit.findNext": { mac: "Cmd+Alt+G" },
+    });
+    expect(findKeymapConflict(rebound, "file.save", "F3", "mac")).toBeNull();
+  });
+
   it("checks conflicts only against the platform being edited", () => {
     const merged = mergeCommandDefinitionsWithOverrides(commandDefinitions, {});
     // Ctrl+N is file.new on Windows only; on macOS it is free.

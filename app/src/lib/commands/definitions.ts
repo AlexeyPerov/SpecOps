@@ -87,6 +87,7 @@ export const commandDefinitions: CommandDefinition[] = [
     paletteIntent: "palette",
     availability: "document",
     binding: { mac: "Cmd+G", windows: "F3" },
+    alternateBindings: { mac: ["F3"] },
   },
   {
     id: "edit.findPrevious",

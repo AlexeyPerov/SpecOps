@@ -137,4 +137,10 @@ export interface CommandDefinition {
   /** Availability policy key; defaults to `always` when omitted. */
   availability?: CommandAvailabilityKey;
   binding?: CommandBinding;
+  /**
+   * Extra default chords per platform that also run the command (Find Next
+   * keeps F3 on macOS beside Cmd+G). Not shown in Settings; a user override of
+   * that platform's binding replaces them along with the default.
+   */
+  alternateBindings?: Partial<Record<keyof CommandBinding, string[]>>;
 }

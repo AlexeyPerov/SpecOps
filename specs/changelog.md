@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16 13:57 MSK — F3 runs Find Next on macOS again
+
+- F3 is back as a second Find Next chord on macOS, beside Cmd+G (it stopped working when macOS switched to its own bindings only). Commands can now carry extra default chords per platform (`alternateBindings`); they are not listed in Settings, the conflict check reports them, and they never take a chord another command's binding owns. Rebinding Find Next on macOS replaces both Cmd+G and F3.
+- Validation: tests for F3 and Cmd+G on macOS, the override dropping F3, and the conflict check. All 359 frontend test files / 3623 tests pass; Svelte/TypeScript checks report zero errors or warnings. Not checked in the desktop app.
+
 ## 2026-12-16 13:42 MSK — macOS uses only its own shortcut bindings
 
 - Every command has a macOS and a Windows binding, but both were active on every platform. On macOS that made the Windows bindings app shortcuts too: in the editor, Ctrl+N opened a new tab, Ctrl+P Quick Open, Ctrl+F find, Ctrl+D the next occurrence, Ctrl+O the open dialog and Ctrl+L go to line, instead of the macOS text-editing keys (line down, line up, character right, delete forward, open line, select line). Each platform now uses only its own column: macOS the mac bindings, Windows and Linux the Windows bindings.

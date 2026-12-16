@@ -482,6 +482,19 @@ describe("keymapCommandForEvent", () => {
     }
   });
 
+  it("keeps F3 for Find Next on macOS beside Cmd+G", () => {
+    onMac(() => {
+      expect(keymapCommandForEvent(keyboardEvent({ key: "F3" }))).toBe("edit.findNext");
+      expect(keymapCommandForEvent(keyboardEvent({ key: "g", metaKey: true }))).toBe(
+        "edit.findNext",
+      );
+      // Rebinding Find Next on macOS replaces both default chords.
+      setCommandBindingOverrides({ "edit.findNext": { mac: "Cmd+Alt+G" } });
+      expect(keymapCommandForEvent(keyboardEvent({ key: "F3" }))).toBeNull();
+      expect(keymapCommandForEvent(keyboardEvent({ key: "g", metaKey: true }))).toBeNull();
+    });
+  });
+
   it("uses only the current platform's bindings", () => {
     onMac(() => {
       // Windows bindings; on macOS these are text-editing keys.
@@ -489,7 +502,6 @@ describe("keymapCommandForEvent", () => {
         expect(keymapCommandForEvent(keyboardEvent({ key, ctrlKey: true })), `Ctrl+${key}`).toBeNull();
       }
       expect(keymapCommandForEvent(keyboardEvent({ key: "Tab", ctrlKey: true }))).toBeNull();
-      expect(keymapCommandForEvent(keyboardEvent({ key: "F3" }))).toBeNull();
       expect(keymapCommandForEvent(keyboardEvent({ key: "s", metaKey: true }))).toBe("file.save");
       // Ctrl chords that are macOS bindings still apply.
       expect(keymapCommandForEvent(keyboardEvent({ key: " ", ctrlKey: true }))).toBe(

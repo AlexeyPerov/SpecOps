@@ -109,21 +109,30 @@ export function bindingToKeymapToken(binding: string, platform: "mac" | "windows
   return tokens.join("+");
 }
 
+export type KeymapPlatform = "mac" | "windows";
+
+/** Platform whose bindings apply here: macOS uses `mac`, everything else `windows`. */
+export function currentKeymapPlatform(): KeymapPlatform {
+  return isMacOs() ? "mac" : "windows";
+}
+
+/**
+ * Keymap token → command for one platform's bindings. Only that platform's
+ * column applies: on macOS the Windows bindings (Ctrl+N, Ctrl+P, Ctrl+D, …)
+ * are not shortcuts, so those chords keep their macOS text-editing meaning.
+ */
 export function expandPlatformKeymaps(
   definitions: CommandDefinition[],
+  platform: KeymapPlatform,
 ): Record<string, AppCommandId> {
   const keymap: Record<string, AppCommandId> = {};
   for (const definition of definitions) {
     if (!definition.binding) {
       continue;
     }
-    const macToken = bindingToKeymapToken(definition.binding.mac, "mac");
-    if (macToken) {
-      keymap[macToken] = definition.id;
-    }
-    const windowsToken = bindingToKeymapToken(definition.binding.windows, "windows");
-    if (windowsToken) {
-      keymap[windowsToken] = definition.id;
+    const token = bindingToKeymapToken(definition.binding[platform], platform);
+    if (token) {
+      keymap[token] = definition.id;
     }
   }
   return keymap;
@@ -281,7 +290,7 @@ export function findKeymapConflict(
   if (!token) {
     return null;
   }
-  const keymap = expandPlatformKeymaps(definitions);
+  const keymap = expandPlatformKeymaps(definitions, platform);
   const existing = keymap[token];
   if (!existing || existing === commandId) {
     return null;

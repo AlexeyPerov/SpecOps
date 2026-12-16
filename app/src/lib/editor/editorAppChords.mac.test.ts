@@ -38,6 +38,20 @@ describe("app chords in the editor (macOS keys)", () => {
     }
   });
 
+  it("leaves Windows-only Ctrl chords to macOS text editing", () => {
+    // Ctrl+D is next occurrence on Windows; on macOS it deletes forward.
+    const harness = mountChordHarness({ doc: "abc" });
+    try {
+      const press = harness.press({ key: "d", code: "KeyD", keyCode: 68, ctrlKey: true });
+      expect(harness.view.state.doc.toString()).toBe("bc");
+      expect(press.reachedEditorKeymaps).toBe(true);
+      expect(dispatched()).not.toHaveBeenCalled();
+    } finally {
+      harness.destroy();
+      dispatched().mockClear();
+    }
+  });
+
   // Key values are what WebKit reports on macOS (measured with the ABC
   // layout): with Cmd held Shift does not change the character (Cmd+Shift+Z
   // is "z"), but Option does (Cmd+Alt+[ is "“"); with Ctrl held the

@@ -237,14 +237,32 @@ async function flushCommandQueue(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Run `body` with navigator reporting `platform` (MacIntel, Win32, …). */
+function onPlatform(platform: string, body: () => void): void {
+  const restore = mockNavigatorPlatform(platform);
+  try {
+    body();
+  } finally {
+    restore();
+  }
+}
+
+const onMac = (body: () => void) => onPlatform("MacIntel", body);
+
 describe("expandPlatformKeymaps", () => {
-  it("builds mac and windows tokens from command definitions", () => {
-    const keymap = expandPlatformKeymaps(commandDefinitions);
-    expect(keymap["Meta+s"]).toBe("file.save");
-    expect(keymap["Ctrl+s"]).toBe("file.save");
-    expect(keymap["Alt+arrowup"]).toBe("edit.moveLineUp");
-    expect(keymap["Ctrl+tab"]).toBe("tab.next");
-    expect(keymap["Meta+Shift+]"]).toBe("tab.next");
+  it("builds one platform's tokens from command definitions", () => {
+    const mac = expandPlatformKeymaps(commandDefinitions, "mac");
+    expect(mac["Meta+s"]).toBe("file.save");
+    expect(mac["Alt+arrowup"]).toBe("edit.moveLineUp");
+    expect(mac["Meta+Shift+]"]).toBe("tab.next");
+    expect(mac["Ctrl+s"]).toBeUndefined();
+    expect(mac["Ctrl+tab"]).toBeUndefined();
+
+    const windows = expandPlatformKeymaps(commandDefinitions, "windows");
+    expect(windows["Ctrl+s"]).toBe("file.save");
+    expect(windows["Ctrl+tab"]).toBe("tab.next");
+    expect(windows["Alt+arrowup"]).toBe("edit.moveLineUp");
+    expect(windows["Meta+s"]).toBeUndefined();
   });
 });
 
@@ -254,35 +272,45 @@ describe("keymapCommandForEvent", () => {
   });
 
   it("honors binding overrides", () => {
-    setCommandBindingOverrides({ "file.new": { mac: "Cmd+Shift+O" } });
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "o", metaKey: true, shiftKey: true })),
-    ).toBe("file.new");
-    expect(keymapCommandForEvent(keyboardEvent({ key: "n", metaKey: true }))).toBeNull();
+    onMac(() => {
+      setCommandBindingOverrides({ "file.new": { mac: "Cmd+Shift+O" } });
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "o", metaKey: true, shiftKey: true })),
+      ).toBe("file.new");
+      expect(keymapCommandForEvent(keyboardEvent({ key: "n", metaKey: true }))).toBeNull();
+    });
   });
 
   it("maps Meta+N to file.new", () => {
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "n", metaKey: true })),
-    ).toBe("file.new");
+    onMac(() => {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "n", metaKey: true })),
+      ).toBe("file.new");
+    });
   });
 
   it("maps Meta+S to file.save", () => {
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "s", metaKey: true })),
-    ).toBe("file.save");
+    onMac(() => {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "s", metaKey: true })),
+      ).toBe("file.save");
+    });
   });
 
   it("maps Meta+P to app.quickOpenFile", () => {
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "p", metaKey: true })),
-    ).toBe("app.quickOpenFile");
+    onMac(() => {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "p", metaKey: true })),
+      ).toBe("app.quickOpenFile");
+    });
   });
 
   it("maps Meta+Shift+P to app.openCommandPalette", () => {
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "p", metaKey: true, shiftKey: true })),
-    ).toBe("app.openCommandPalette");
+    onMac(() => {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "p", metaKey: true, shiftKey: true })),
+      ).toBe("app.openCommandPalette");
+    });
   });
 
   it("maps Ctrl+P to app.quickOpenFile", () => {
@@ -322,9 +350,11 @@ describe("keymapCommandForEvent", () => {
   });
 
   it("maps Meta+F2 / Ctrl+F2 to edit.toggleBookmark", () => {
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "F2", metaKey: true })),
-    ).toBe("edit.toggleBookmark");
+    onMac(() => {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "F2", metaKey: true })),
+      ).toBe("edit.toggleBookmark");
+    });
     expect(
       keymapCommandForEvent(keyboardEvent({ key: "F2", ctrlKey: true })),
     ).toBe("edit.toggleBookmark");
@@ -358,37 +388,41 @@ describe("keymapCommandForEvent", () => {
   });
 
   it("maps Meta+Shift+] to tab.next", () => {
-    // WebKit on macOS reports Cmd+Shift+] as "]": with Cmd held, Shift does
-    // not change the character.
-    expect(
-      keymapCommandForEvent(
-        keyboardEvent({ key: "]", code: "BracketRight", metaKey: true, shiftKey: true }),
-      ),
-    ).toBe("tab.next");
+    onMac(() => {
+      // WebKit on macOS reports Cmd+Shift+] as "]": with Cmd held, Shift does
+      // not change the character.
+      expect(
+        keymapCommandForEvent(
+          keyboardEvent({ key: "]", code: "BracketRight", metaKey: true, shiftKey: true }),
+        ),
+      ).toBe("tab.next");
+    });
   });
 
   // The key values below are what WebKit reports on macOS (measured with the
   // ABC layout) and Chromium on Windows.
   it("resolves macOS Option chords by their physical key", () => {
-    const optionChords: Array<[string, string, string]> = [
-      ["π", "KeyP", "workspace.switch"],
-      ["ß", "KeyS", "file.saveAs"],
-      ["∂", "KeyD", "edit.duplicateLine"],
-      ["≥", "Period", "edit.toggleFold"],
-      ["“", "BracketLeft", "edit.fold"],
-      ["‘", "BracketRight", "edit.unfold"],
-      ["Ω", "KeyZ", "view.toggleWrap"],
-      ["¡", "Digit1", "view.focusPane1"],
-      ["™", "Digit2", "view.focusPane2"],
-      ["£", "Digit3", "view.focusPane3"],
-      ["¢", "Digit4", "view.focusPane4"],
-    ];
-    for (const [key, code, commandId] of optionChords) {
-      expect(
-        keymapCommandForEvent(keyboardEvent({ key, code, metaKey: true, altKey: true })),
-        `Cmd+Alt+${code}`,
-      ).toBe(commandId);
-    }
+    onMac(() => {
+      const optionChords: Array<[string, string, string]> = [
+        ["π", "KeyP", "workspace.switch"],
+        ["ß", "KeyS", "file.saveAs"],
+        ["∂", "KeyD", "edit.duplicateLine"],
+        ["≥", "Period", "edit.toggleFold"],
+        ["“", "BracketLeft", "edit.fold"],
+        ["‘", "BracketRight", "edit.unfold"],
+        ["Ω", "KeyZ", "view.toggleWrap"],
+        ["¡", "Digit1", "view.focusPane1"],
+        ["™", "Digit2", "view.focusPane2"],
+        ["£", "Digit3", "view.focusPane3"],
+        ["¢", "Digit4", "view.focusPane4"],
+      ];
+      for (const [key, code, commandId] of optionChords) {
+        expect(
+          keymapCommandForEvent(keyboardEvent({ key, code, metaKey: true, altKey: true })),
+          `Cmd+Alt+${code}`,
+        ).toBe(commandId);
+      }
+    });
   });
 
   it("resolves Ctrl+Shift punctuation by its physical key", () => {
@@ -410,9 +444,11 @@ describe("keymapCommandForEvent", () => {
   });
 
   it("resolves non-Latin layouts by physical key", () => {
-    expect(keymapCommandForEvent(keyboardEvent({ key: "я", code: "KeyZ", metaKey: true }))).toBe(
-      "edit.undo",
-    );
+    onMac(() => {
+      expect(keymapCommandForEvent(keyboardEvent({ key: "я", code: "KeyZ", metaKey: true }))).toBe(
+        "edit.undo",
+      );
+    });
   });
 
   it("prefers the layout's own letter over the physical key", () => {
@@ -437,12 +473,34 @@ describe("keymapCommandForEvent", () => {
     } finally {
       restore();
     }
-    restore = mockNavigatorPlatform("MacIntel");
+    // Linux reports AltGr without Ctrl, so Ctrl+Alt there is a real chord.
+    restore = mockNavigatorPlatform("Linux x86_64");
     try {
       expect(keymapCommandForEvent(altGrTilde)).toBe("view.focusPane1");
     } finally {
       restore();
     }
+  });
+
+  it("uses only the current platform's bindings", () => {
+    onMac(() => {
+      // Windows bindings; on macOS these are text-editing keys.
+      for (const key of ["n", "p", "f", "d", "o", "l", "s", "z"]) {
+        expect(keymapCommandForEvent(keyboardEvent({ key, ctrlKey: true })), `Ctrl+${key}`).toBeNull();
+      }
+      expect(keymapCommandForEvent(keyboardEvent({ key: "Tab", ctrlKey: true }))).toBeNull();
+      expect(keymapCommandForEvent(keyboardEvent({ key: "F3" }))).toBeNull();
+      expect(keymapCommandForEvent(keyboardEvent({ key: "s", metaKey: true }))).toBe("file.save");
+      // Ctrl chords that are macOS bindings still apply.
+      expect(keymapCommandForEvent(keyboardEvent({ key: " ", ctrlKey: true }))).toBe(
+        "edit.triggerCompletion",
+      );
+    });
+    onPlatform("Win32", () => {
+      expect(keymapCommandForEvent(keyboardEvent({ key: "s", metaKey: true }))).toBeNull();
+      expect(keymapCommandForEvent(keyboardEvent({ key: "s", ctrlKey: true }))).toBe("file.save");
+      expect(keymapCommandForEvent(keyboardEvent({ key: "F3" }))).toBe("edit.findNext");
+    });
   });
 
   it("returns null for unknown combos", () => {
@@ -460,12 +518,16 @@ describe("keymapCommandForEvent", () => {
         continue;
       }
 
-      expect(keymapCommandForEvent(keyboardEventFromBinding(definition.binding.mac, "mac"))).toBe(
-        definition.id,
-      );
-      expect(
-        keymapCommandForEvent(keyboardEventFromBinding(definition.binding.windows, "windows")),
-      ).toBe(definition.id);
+      onMac(() => {
+        expect(
+          keymapCommandForEvent(keyboardEventFromBinding(definition.binding!.mac, "mac")),
+        ).toBe(definition.id);
+      });
+      onPlatform("Win32", () => {
+        expect(
+          keymapCommandForEvent(keyboardEventFromBinding(definition.binding!.windows, "windows")),
+        ).toBe(definition.id);
+      });
     }
   });
 });

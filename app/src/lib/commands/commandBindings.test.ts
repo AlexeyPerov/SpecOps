@@ -40,9 +40,17 @@ describe("commandBindings", () => {
     const merged = mergeCommandDefinitionsWithOverrides(commandDefinitions, {
       "file.save": { mac: "Cmd+Shift+K" },
     });
-    const keymap = expandPlatformKeymaps(merged);
+    const keymap = expandPlatformKeymaps(merged, "mac");
     expect(keymap["Meta+Shift+k"]).toBe("file.save");
     expect(keymap["Meta+s"]).toBeUndefined();
+    expect(expandPlatformKeymaps(merged, "windows")["Ctrl+s"]).toBe("file.save");
+  });
+
+  it("checks conflicts only against the platform being edited", () => {
+    const merged = mergeCommandDefinitionsWithOverrides(commandDefinitions, {});
+    // Ctrl+N is file.new on Windows only; on macOS it is free.
+    expect(findKeymapConflict(merged, "file.save", "Ctrl+N", "mac")).toBeNull();
+    expect(findKeymapConflict(merged, "file.save", "Ctrl+N", "windows")).toBe("file.new");
   });
 
   it("lists only commands with a binding on the current platform", () => {

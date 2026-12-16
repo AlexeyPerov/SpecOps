@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { appState } from '../state/appState';
 import { activatePreviousWorkspace } from './workspaceNavigation';
 import { dispatchCommand, keymapCommandForEvent } from '../commands/registry';
+import { mockNavigatorPlatform } from '../test/helpers';
 import { ensureWorkspaceReadAccess } from './fileSystem';
 import { stat } from '@tauri-apps/plugin-fs';
 import { commandDefinitions } from '../commands/definitions';
@@ -53,9 +54,14 @@ describe('successful workspace activation history', () => {
     const openWorkspaceSwitcher = vi.fn();
     dispatchCommand('workspace.switch', { openWorkspaceSwitcher } as never);
     expect(openWorkspaceSwitcher).toHaveBeenCalledOnce();
-    for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
-      expect(keymapCommandForEvent(new KeyboardEvent('keydown', { key: 'p', altKey: true, ...modifier }))).toBe('workspace.switch');
-      expect(keymapCommandForEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, ...modifier }))).toBe('workspace.previous');
+    for (const [platform, modifier] of [['MacIntel', { metaKey: true }], ['Win32', { ctrlKey: true }]] as const) {
+      const restore = mockNavigatorPlatform(platform);
+      try {
+        expect(keymapCommandForEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', altKey: true, ...modifier }))).toBe('workspace.switch');
+        expect(keymapCommandForEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, ...modifier }))).toBe('workspace.previous');
+      } finally {
+        restore();
+      }
     }
     for (const id of ['workspace.switch', 'workspace.previous'] as const) {
       const definition = commandDefinitions.find(entry => entry.id === id)!;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-16 13:42 MSK — macOS uses only its own shortcut bindings
+
+- Every command has a macOS and a Windows binding, but both were active on every platform. On macOS that made the Windows bindings app shortcuts too: in the editor, Ctrl+N opened a new tab, Ctrl+P Quick Open, Ctrl+F find, Ctrl+D the next occurrence, Ctrl+O the open dialog and Ctrl+L go to line, instead of the macOS text-editing keys (line down, line up, character right, delete forward, open line, select line). Each platform now uses only its own column: macOS the mac bindings, Windows and Linux the Windows bindings.
+- Gone on macOS with this: F3 for Find Next (Cmd+G and the Edit menu remain), Ctrl+Tab / Ctrl+Shift+Tab for next/previous tab (Cmd+Shift+] / [ remain), and the other Ctrl-letter chords listed above. On Windows, Win-key (Meta) chords from the mac column no longer run commands.
+- The shortcut conflict check in Settings compares only against the platform being edited, so recording Ctrl+N on macOS is no longer reported as clashing with New Tab's Windows binding.
+- Validation: keymap tests now run each platform's bindings under that platform and check that macOS ignores the Windows-only chords (and Windows the mac-only ones); a new editor test checks that Ctrl+D on macOS deletes forward without running an app command; Cmd-chord routing tests run as macOS. All 359 frontend test files / 3621 tests pass; Svelte/TypeScript checks report zero errors or warnings. Not checked in the desktop app.
+
 ## 2026-12-16 13:36 MSK — Release 0.4.8
 
 - Bumped application version from 0.4.7 to 0.4.8.

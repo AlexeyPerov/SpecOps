@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keyboardEvent } from "../test/helpers";
+import { keyboardEvent, mockNavigatorPlatform } from "../test/helpers";
 import { keymapCommandForEvent } from "../commands/registry";
 import {
   isAlwaysRunShellCommand,
@@ -203,14 +203,21 @@ describe("SELECT_NEXT_OCCURRENCE_BINDING_DECISION (M2)", () => {
     expect(SELECT_NEXT_OCCURRENCE_BINDING_DECISION.duplicateLineNeedsNewDefault).toBe(
       false,
     );
-    // Cmd+D now maps to selectNextOccurrence, not duplicateLine.
-    expect(keymapCommandForEvent(keyboardEvent({ key: "d", metaKey: true }))).toBe(
-      "edit.selectNextOccurrence",
-    );
-    // Duplicate line moved to Cmd+Alt+D.
-    expect(
-      keymapCommandForEvent(keyboardEvent({ key: "d", metaKey: true, altKey: true })),
-    ).toBe("edit.duplicateLine");
+    const restore = mockNavigatorPlatform("MacIntel");
+    try {
+      // Cmd+D now maps to selectNextOccurrence, not duplicateLine.
+      expect(keymapCommandForEvent(keyboardEvent({ key: "d", metaKey: true }))).toBe(
+        "edit.selectNextOccurrence",
+      );
+      // Duplicate line moved to Cmd+Alt+D (WebKit reports it as "∂").
+      expect(
+        keymapCommandForEvent(
+          keyboardEvent({ key: "∂", code: "KeyD", metaKey: true, altKey: true }),
+        ),
+      ).toBe("edit.duplicateLine");
+    } finally {
+      restore();
+    }
   });
 });
 
@@ -253,15 +260,19 @@ describe("editable target helpers", () => {
 
 describe("createAppShellCommandHandlers.handleKeydown", () => {
   let overlayOpen = false;
+  // The chords below are macOS (Cmd) bindings.
+  let restorePlatform: () => void = () => {};
 
   beforeEach(() => {
     dispatchMenuCommandMock.mockReset();
     document.body.replaceChildren();
     overlayOpen = false;
+    restorePlatform = mockNavigatorPlatform("MacIntel");
   });
 
   afterEach(() => {
     document.body.replaceChildren();
+    restorePlatform();
   });
 
   function createHandlers() {

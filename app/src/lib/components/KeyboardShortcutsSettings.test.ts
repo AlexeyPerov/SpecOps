@@ -30,7 +30,7 @@ it("shows extra macOS shortcuts beside the main one", async () => {
   const { host } = mountComponent(KeyboardShortcutsSettings, {});
   await tick();
   const nextTab = rowFor(host, "Next Tab");
-  expect(nextTab.querySelector(".shortcuts-binding")?.textContent?.trim()).toBe("⌘⇧]");
+  expect(nextTab.querySelector(".shortcuts-binding")?.textContent?.trim()).toBe("⇧⌘]");
   expect(alternates(nextTab)).toEqual(["⌃Tab"]);
   expect(alternates(rowFor(host, "Previous Tab"))).toEqual(["⌃⇧Tab"]);
   expect(alternates(rowFor(host, "Find Next"))).toEqual(["F3"]);

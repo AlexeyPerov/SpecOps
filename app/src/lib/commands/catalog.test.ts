@@ -217,7 +217,7 @@ describe("palette snapshot", () => {
       platform: "mac",
     });
     const save = entries.find((entry) => entry.id === "file.save");
-    expect(save?.displayBinding).toBe("⌘⇧S");
+    expect(save?.displayBinding).toBe("⇧⌘S");
   });
 
   it("marks disabled commands as non-runnable with reasons", () => {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16 17:04 MSK — macOS shortcut labels use the standard modifier order
+
+- Shortcut labels on macOS list modifiers in the order macOS menus use, ⌃ ⌥ ⇧ ⌘, whatever order the binding is written in: Cmd+Shift+] shows as ⇧⌘] instead of ⌘⇧]. This applies everywhere shortcuts are labelled (Settings and the command palette). Windows and Linux labels are unchanged.
+- Validation: formatting tests for every modifier combination, a key that is itself "+", and Windows labels; the Settings and command palette tests were updated. All frontend tests pass; Svelte/TypeScript checks report zero errors or warnings. Not checked in the desktop app.
+
 ## 2026-12-16 15:42 MSK — Replace preview with a diff in Find in Project
 
 - With the replace row open, every result line shows the match struck through in red, followed by what it becomes in green. Regex replacements are expanded per match (`$1`, `$<name>`, `$&`), so capture groups show their real text.

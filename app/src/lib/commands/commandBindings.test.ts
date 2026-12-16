@@ -176,7 +176,20 @@ describe("commandBindings", () => {
 
   it("formats bindings for display on macOS", () => {
     const restore = mockNavigatorPlatform("MacIntel");
-    expect(formatBindingForDisplay("Cmd+Shift+S")).toBe("⌘⇧S");
+    expect(formatBindingForDisplay("Cmd+Shift+S")).toBe("⇧⌘S");
+    expect(formatBindingForDisplay("Cmd+Shift+]")).toBe("⇧⌘]");
+    expect(formatBindingForDisplay("Cmd+Alt+Shift+Ctrl+K")).toBe("⌃⌥⇧⌘K");
+    expect(formatBindingForDisplay("Shift+Cmd+Alt+1")).toBe("⌥⇧⌘1");
+    expect(formatBindingForDisplay("Ctrl+Shift+Tab")).toBe("⌃⇧Tab");
+    expect(formatBindingForDisplay("Cmd++")).toBe("⌘+");
+    expect(formatBindingForDisplay("Shift+F3")).toBe("⇧F3");
+    expect(formatBindingForDisplay("none")).toBe("None");
+    restore();
+  });
+
+  it("keeps the written modifier order on Windows and Linux", () => {
+    const restore = mockNavigatorPlatform("Win32");
+    expect(formatBindingForDisplay("Ctrl+Shift+S")).toBe("Ctrl+Shift+S");
     restore();
   });
 });

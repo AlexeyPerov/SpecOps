@@ -234,13 +234,36 @@ export function formatBindingForPlatform(
     return "None";
   }
   if (platform === "mac") {
-    return binding
-      .replaceAll("Cmd+", "⌘")
-      .replaceAll("Alt+", "⌥")
-      .replaceAll("Shift+", "⇧")
-      .replaceAll("Ctrl+", "⌃");
+    return formatMacBinding(binding);
   }
   return binding;
+}
+
+/** macOS modifier symbols in the order menus show them: ⌃ ⌥ ⇧ ⌘. */
+const MAC_MODIFIER_SYMBOLS: ReadonlyArray<readonly [string, string]> = [
+  ["Ctrl+", "⌃"],
+  ["Alt+", "⌥"],
+  ["Shift+", "⇧"],
+  ["Cmd+", "⌘"],
+];
+
+function formatMacBinding(binding: string): string {
+  const held = new Set<string>();
+  let rest = binding;
+  for (let stripped = true; stripped; ) {
+    stripped = false;
+    for (const [prefix] of MAC_MODIFIER_SYMBOLS) {
+      if (rest.startsWith(prefix) && rest.length > prefix.length) {
+        held.add(prefix);
+        rest = rest.slice(prefix.length);
+        stripped = true;
+      }
+    }
+  }
+  const symbols = MAC_MODIFIER_SYMBOLS.filter(([prefix]) => held.has(prefix))
+    .map(([, symbol]) => symbol)
+    .join("");
+  return symbols + rest;
 }
 
 function formatBindingKeyFromKeyboard(key: string): string | null {

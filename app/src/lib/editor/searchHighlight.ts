@@ -2,7 +2,8 @@ import { Text } from "@codemirror/state";
 import type { Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
-import { findAllRangesInText, type SearchQuery } from "./searchQuery";
+import { findAllRangesInText, type MatchRange, type SearchQuery } from "./searchQuery";
+import { getSearchScope } from "./searchScope";
 
 export interface MatchPosition {
   from: number;
@@ -53,14 +54,19 @@ function buildDecorations(
   const ranges: Range<Decoration>[] = [];
   // Padded viewport ranges can overlap, so the same match may be found twice.
   const seen = new Set<string>();
+  // Find in selection: only the scope is searched, each of its ranges on its own.
+  const scope = query.inSelection ? getSearchScope(view.state) : null;
   // Only the visible ranges are scanned. Decorations outside the viewport are never
   // rendered, so building them meant a full-document `RegExpCursor` sweep on every
   // keystroke, scroll and cursor move for nothing.
   for (const visible of view.visibleRanges) {
-    const matches = findAllRangesInText(view.state.doc, query, {
+    const padded = {
       from: visible.from - VIEWPORT_SCAN_MARGIN,
       to: visible.to + VIEWPORT_SCAN_MARGIN,
-    });
+    };
+    const matches = scope
+      ? scope.flatMap((range) => matchesInSlice(view, query, range, padded))
+      : findAllRangesInText(view.state.doc, query, padded);
     for (const match of matches) {
       const key = `${match.from}:${match.to}`;
       if (seen.has(key)) {
@@ -81,6 +87,18 @@ function buildDecorations(
   }
   if (ranges.length === 0) return Decoration.none;
   return Decoration.set(ranges, true);
+}
+
+/** Matches in the part of a scope range that falls in `slice`. */
+function matchesInSlice(
+  view: EditorView,
+  query: SearchQuery,
+  range: MatchRange,
+  slice: MatchRange,
+): MatchRange[] {
+  const from = Math.max(range.from, slice.from);
+  const to = Math.min(range.to, slice.to);
+  return from < to ? findAllRangesInText(view.state.doc, query, { from, to }) : [];
 }
 
 /**
@@ -108,7 +126,8 @@ export function createSearchHighlightExtension(query: SearchQuery) {
         if (
           update.docChanged ||
           update.viewportChanged ||
-          (update.selectionSet && selectionCouldAffectHighlight(update))
+          (update.selectionSet && selectionCouldAffectHighlight(update)) ||
+          (q.inSelection && getSearchScope(update.startState) !== getSearchScope(update.state))
         ) {
           this.decorations = buildDecorations(update.view, q);
         }

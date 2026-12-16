@@ -281,6 +281,12 @@ body {
   outline: 1px solid var(--color-search-match-current);
 }
 
+/* Find in selection: the part of the document being searched. A neutral
+   tint, so it reads apart from the (accent) selection and the (amber) matches. */
+.cm-search-scope {
+  background-color: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
+
 /* Find in a rendered Markdown preview (CSS Custom Highlight API). */
 ::highlight(specops-preview-match) {
   background-color: var(--color-search-match);

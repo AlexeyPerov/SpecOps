@@ -13,11 +13,15 @@ import { Text } from "@codemirror/state";
 import { findAllRangesInText, type MatchRange, type SearchQuery } from "./searchQuery";
 import type { EditorCommandRunner, EditorFindNextOptions, MatchInfo } from "../types/editor";
 
-/** What the find panel needs from a search target. */
+/**
+ * What the find panel needs from a search target. Find in selection is
+ * optional: the rendered preview has no scope to search in.
+ */
 export type FindTarget = Pick<
   EditorCommandRunner,
   "setSearchQuery" | "findNext" | "findPrevious" | "replaceAndFindNext" | "replaceAll" | "getMatchInfo"
->;
+> &
+  Partial<Pick<EditorCommandRunner, "setSearchScope" | "getSearchScopeInfo">>;
 
 export const PREVIEW_MATCH_HIGHLIGHT = "specops-preview-match";
 export const PREVIEW_CURRENT_HIGHLIGHT = "specops-preview-match-current";

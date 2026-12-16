@@ -270,7 +270,10 @@
       if (inPreview === previousFindInPreview) return;
       previousFindInPreview = inPreview;
       if (inPreview) {
-        getActiveEditorRunner()?.setSearchQuery(createSearchQuery({ text: "" }));
+        const editorRunner = getActiveEditorRunner();
+        editorRunner?.setSearchQuery(createSearchQuery({ text: "" }));
+        // The preview has no find-in-selection; the editor's scope goes too.
+        editorRunner?.setSearchScope(false);
       } else {
         previewSearch.clear();
       }

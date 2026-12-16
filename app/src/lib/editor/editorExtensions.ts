@@ -55,6 +55,7 @@ import { bookmarkLandmarksExtension, bookmarkStaticExtension } from "./editorBoo
 import { createPlaintextSymbolDecorations } from "./plaintextDecorations";
 import { emptySelectionClipboardExtension } from "./editorClipboard";
 import { appCommandChordGuard } from "./editorAppChords";
+import { searchScopeField } from "./searchScope";
 
 /** Named groups assembled into the editor state. */
 export type EditorExtensionGroupName =
@@ -321,6 +322,8 @@ export function buildNamedExtensionGroups(
         // Search state only (no keymap, so no CodeMirror search panel); the
         // app's find panel drives `RegExpCursor` directly.
         search(),
+        // Find in selection: the scope the find panel searches when limited to it.
+        searchScopeField,
         // Highest precedence: app-bound chords go to the window keymap only.
         appCommandChordGuard(),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),

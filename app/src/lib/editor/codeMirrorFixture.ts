@@ -13,6 +13,7 @@ import { history, historyKeymap } from "@codemirror/commands";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { createEditorCommandRunner } from "./editorCommandRunner";
 import { createSearchHighlightExtension } from "./searchHighlight";
+import { searchScopeField } from "./searchScope";
 import type { EditorCommandRunner } from "../types/editor";
 
 export type CodeMirrorFixtureOptions = {
@@ -79,6 +80,7 @@ export function createCodeMirrorFixture(
         }),
       ),
       searchHighlightCompartment.of([]),
+      searchScopeField,
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !muted) {
           onDocumentDirty(update.state.doc.toString());

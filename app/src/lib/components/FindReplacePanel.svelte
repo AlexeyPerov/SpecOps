@@ -62,9 +62,17 @@
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let countTimer: ReturnType<typeof setTimeout> | null = null;
   let showReplace = $state(true);
+  /**
+   * Find in selection. Not kept with the other options: the scope is a range
+   * of one document, so every opening (and every new target) starts without
+   * it unless several lines are selected.
+   */
+  let findInSelection = $state(false);
   let mounted = false;
   /** Last request nonce handled, so a re-render does not replay a request. */
   let handledRequestNonce = untrack(() => findRequest.nonce);
+  /** Target the scope was last reset for; a new target starts unscoped. */
+  let scopeTargetKey = untrack(() => targetKey);
 
   /** The unified query assembled from the panel's toggle state. */
   const query = $derived(
@@ -74,6 +82,7 @@
       caseSensitive: findCaseSensitive,
       wholeWord: findWholeWord,
       regexp: findRegexp,
+      inSelection: findInSelection && !readOnly,
     }),
   );
 
@@ -95,6 +104,59 @@
           : `${currentMatch} of ${matchCount}`
       : "",
   );
+
+  /** The search target when it can limit find to a selection (the preview cannot). */
+  function scopeTarget(): FindTarget | null {
+    const runner = readOnly ? null : getEditorRunner();
+    return runner?.setSearchScope ? runner : null;
+  }
+
+  /** Take the scope from the current selection; false when nothing is selected. */
+  function scopeToSelection(): boolean {
+    findInSelection = scopeTarget()?.setSearchScope?.(true) ?? false;
+    return findInSelection;
+  }
+
+  /**
+   * Opening (or re-focusing) Find with several lines selected searches just
+   * those lines; any other selection leaves the scope as it is.
+   */
+  function scopeFromMultilineSelection(): boolean {
+    return scopeTarget()?.getSearchScopeInfo?.().selectionSpansLines === true && scopeToSelection();
+  }
+
+  /** Turn the option off when the scope is gone (its text was deleted). */
+  function syncScopeState(): void {
+    if (findInSelection && scopeTarget()?.getSearchScopeInfo?.().active !== true) {
+      findInSelection = false;
+      scheduleSearch();
+    }
+  }
+
+  /** Re-highlight and recount without moving the selection. */
+  function applyQuery(): void {
+    const runner = getEditorRunner();
+    if (!findQuery || !validation.ok) {
+      matchCount = 0;
+      currentMatch = 0;
+      runner?.setSearchQuery(createSearchQuery({ text: "" }));
+      return;
+    }
+    runner?.setSearchQuery(query);
+    updateMatchInfo();
+  }
+
+  function toggleInSelection(): void {
+    if (readOnly) return;
+    if (findInSelection) {
+      findInSelection = false;
+      scopeTarget()?.setSearchScope?.(false);
+    } else if (!scopeToSelection()) {
+      notify("Select the text to search in first.");
+      return;
+    }
+    applyQuery();
+  }
 
   function close(): void {
     getEditorRunner()?.setSearchQuery(
@@ -168,7 +230,7 @@
     if (!canSearch || readOnly) return;
     const runner = getEditorRunner();
     const count = runner?.replaceAll(query) ?? 0;
-    notify(`Replaced ${count} occurrence(s).`);
+    notify(`Replaced ${count} occurrence(s)${query.inSelection ? " in the selection" : ""}.`);
     runner?.setSearchQuery(query);
     updateMatchInfo();
   }
@@ -244,13 +306,14 @@
       return;
     }
 
-    // Option toggles: Alt+C / Alt+W / Alt+R (with Cmd on macOS as well).
-    // `event.code` because Option+C types "ç" on macOS.
+    // Option toggles: Alt+C / Alt+W / Alt+R / Alt+L (with Cmd on macOS as
+    // well). `event.code` because Option+C types "ç" on macOS.
     if (event.altKey && !event.shiftKey && !event.ctrlKey) {
       const toggle =
         event.code === "KeyC" ? toggleCaseSensitive
         : event.code === "KeyW" ? toggleWholeWord
         : event.code === "KeyR" ? toggleRegexp
+        : event.code === "KeyL" && !readOnly ? toggleInSelection
         : null;
       if (toggle) {
         event.preventDefault();
@@ -299,6 +362,9 @@
   onMount(() => {
     mounted = true;
     panelEl?.addEventListener("keydown", handleKeydown);
+    if (!scopeFromMultilineSelection()) {
+      scopeTarget()?.setSearchScope?.(false);
+    }
     seedAndFocus();
     if (findQuery) {
       runIncrementalSearch();
@@ -320,6 +386,7 @@
       countTimer = null;
     }
     getEditorRunner()?.setSearchQuery(createSearchQuery({ text: "", regexp: false }));
+    scopeTarget()?.setSearchScope?.(false);
   });
 
   // Commands routed while the panel is open: Cmd/Ctrl+F re-focuses and
@@ -334,8 +401,9 @@
     untrack(() => {
       if (request.kind === "focus") {
         const before = findQuery;
+        const rescoped = scopeFromMultilineSelection();
         seedAndFocus();
-        if (findQuery !== before || matchCount === 0) {
+        if (findQuery !== before || matchCount === 0 || rescoped) {
           runIncrementalSearch();
         }
       } else if (request.kind === "next") {
@@ -360,7 +428,14 @@
     if (!mounted || !targetKey) {
       return;
     }
+    const key = targetKey;
     untrack(() => {
+      if (key !== scopeTargetKey) {
+        // A scope is a range of one document: another target starts unscoped.
+        scopeTargetKey = key;
+        findInSelection = false;
+        scopeTarget()?.setSearchScope?.(false);
+      }
       const runner = getEditorRunner();
       if (findQuery && runner && validation.ok) {
         runner.setSearchQuery(query);
@@ -378,6 +453,7 @@
     }
     const unsubscribe = subscribe(() => {
       if (!mounted) return;
+      syncScopeState();
       if (countTimer) clearTimeout(countTimer);
       countTimer = setTimeout(() => {
         countTimer = null;
@@ -413,7 +489,7 @@
         type="text"
         class="fr-input"
         class:fr-input-error={Boolean(queryError) || noMatches}
-        placeholder={readOnly ? "Find in preview" : "Find"}
+        placeholder={readOnly ? "Find in preview" : findInSelection ? "Find in selection" : "Find"}
         bind:value={findQuery}
         bind:this={findInputEl}
         oninput={scheduleSearch}
@@ -451,6 +527,23 @@
       >
         .*
       </button>
+      {#if !readOnly}
+        <button
+          type="button"
+          class="search-control-btn"
+          class:search-control-btn-active={findInSelection}
+          title="Find in selection (Alt+L)"
+          aria-label="Find in selection"
+          aria-pressed={findInSelection}
+          data-find-in-selection
+          onclick={toggleInSelection}
+        >
+          <svg class="fr-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+            <path d="M4.5 6h7M4.5 8h7M4.5 10h4" />
+          </svg>
+        </button>
+      {/if}
       <button type="button" class="search-control-btn" title="Previous match (Shift+Enter)" disabled={!canSearch} onclick={findPrev}>
         &#x25B2;
       </button>
@@ -502,6 +595,9 @@
     box-shadow: var(--shadow-overlay);
     padding: var(--space-4) var(--space-6);
     display: grid;
+    /* A shrinkable column: an `auto` track grows to the inputs' intrinsic width
+       and pushed the last buttons past the panel's right edge. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     z-index: 10;
   }
@@ -594,6 +690,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .fr-icon {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.2;
+    stroke-linecap: round;
   }
 
   /* Search controls use the shared .search-control-btn vocabulary (U3.1). */

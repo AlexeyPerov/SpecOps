@@ -54,6 +54,7 @@ function makeHostWithIdentity(identity: EditorHostIdentity, label = "host"): Edi
         replaceAndFindNext: () => ({ ok: true }),
         replaceAll: () => ({ ok: true, value: 0 }),
         setSearchQuery: () => ({ ok: true }),
+        setSearchScope: () => ({ ok: true }),
       },
       view: {
         setWrap: () => ({ ok: true }),
@@ -95,6 +96,10 @@ function makeHostWithIdentity(identity: EditorHostIdentity, label = "host"): Edi
       },
       search: {
         getMatchInfo: () => ({ ok: true, value: { total: 0, current: 0 } }),
+        getSearchScopeInfo: () => ({
+          ok: true,
+          value: { active: false, canScope: false, selectionSpansLines: false },
+        }),
       },
       markdown: {
         getHeadings: () => ({ ok: true, value: [] }),

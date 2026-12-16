@@ -208,6 +208,8 @@ function createEditorRunnerMock(): EditorCommandRunner {
     replaceAll: vi.fn(() => 0),
     setSearchQuery: vi.fn(),
     getMatchInfo: vi.fn(() => ({ total: 0, current: 0 })),
+    setSearchScope: vi.fn(() => false),
+    getSearchScopeInfo: vi.fn(() => ({ active: false, canScope: false, selectionSpansLines: false })),
     goToLine: vi.fn(() => false),
   };
 }

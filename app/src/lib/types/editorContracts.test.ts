@@ -58,6 +58,7 @@ describe("editor host contracts", () => {
         replaceAndFindNext: () => unavailable(),
         replaceAll: () => unavailable(),
         setSearchQuery: () => unavailable(),
+        setSearchScope: () => unavailable(),
       },
       view: {
         setWrap: () => unavailable(),
@@ -97,6 +98,7 @@ describe("editor host contracts", () => {
       },
       search: {
         getMatchInfo: () => unavailable(),
+        getSearchScopeInfo: () => unavailable(),
       },
       markdown: {
         getHeadings: () => unavailable(),

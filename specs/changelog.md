@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-16 17:17 MSK — Find in selection
+
+- In-file Find has an "In selection" option (the button after `.*`, or Alt+L; Cmd+Option+L also works on macOS). Turning it on limits the search to the current selection, every range when there are several cursors. Matches, the "N of M" count, Find Next/Previous (which wrap within the selection), Replace and Replace All then stay inside it. Replace All reports "… in the selection". With nothing selected, the option stays off and the status line says to select text first.
+- The searched part keeps a faint neutral background, so it reads apart from the selection and the matches. It stays put while you step through matches, follows edits (text replaced or typed at its edges stays inside), and the option turns off by itself when its text is deleted.
+- Opening Find (or pressing Cmd/Ctrl+F while it is open) with several lines selected turns the option on for those lines instead of ignoring the selection. A selection that runs onto the start of the next line stops at the end of the line before it. A single-line selection still fills in the query and leaves the option as it is.
+- The option belongs to one document: closing Find, switching to another tab or to the rendered preview drops it, and a document switched away from no longer keeps it. The rendered Markdown preview does not offer it. Find in Project and its replace ignore it.
+- The find panel's buttons no longer spill past its right edge: the query field shrinks instead.
+- Validation: new tests cover scope ranges from the selection, mapping through edits, matching and replacing inside ranges, stepping, counting, replace and Replace All in the editor, highlighting, queries that ignore the scope, and dropping it on a document switch. Panel tests cover the toggle, Alt+L, the message when nothing is selected, opening with several lines selected, closing, a deleted scope and a target switch. All 366 frontend test files / 3,708 tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. Checked in the app's editor running in a browser (no desktop backend): scoped count and stepping, Alt+L, Replace All in the selection and Escape; the desktop app was not rebuilt.
+
 ## 2026-12-16 17:04 MSK — macOS shortcut labels use the standard modifier order
 
 - Shortcut labels on macOS list modifiers in the order macOS menus use, ⌃ ⌥ ⇧ ⌘, whatever order the binding is written in: Cmd+Shift+] shows as ⇧⌘] instead of ⌘⇧]. This applies everywhere shortcuts are labelled (Settings and the command palette). Windows and Linux labels are unchanged.

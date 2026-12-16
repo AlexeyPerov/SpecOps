@@ -11,6 +11,7 @@ import {
 } from "./editorViewController";
 import { dispatchUserEdit } from "./codeMirrorFixture";
 import { bookmarkField, toggleBookmarkEffect } from "./editorBookmarks";
+import { getSearchScope, setSearchScopeEffect } from "./searchScope";
 import {
   storeOriginAnnotation,
   transactionHasStoreOrigin,
@@ -153,6 +154,18 @@ describe("createEditorViewController", () => {
 
     undo(view);
     expect(view.state.doc.toString()).toBe("document-a");
+  });
+
+  it("drops a find-in-selection scope when the document is switched away", () => {
+    mountController();
+    const view = controller!.getView()!;
+    view.dispatch({ effects: setSearchScopeEffect.of([{ from: 0, to: 8 }]) });
+    expect(getSearchScope(view.state)).toEqual([{ from: 0, to: 8 }]);
+
+    controller!.update(baseProps({ content: "document-b", documentId: "doc-b" }));
+    controller!.update(baseProps());
+    expect(view.state.doc.toString()).toBe("document-a");
+    expect(getSearchScope(view.state)).toEqual([]);
   });
 
   it("does not resurrect stale cached content after external reload of inactive doc", () => {

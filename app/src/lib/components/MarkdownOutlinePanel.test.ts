@@ -41,6 +41,7 @@ function makeHost(
         replaceAndFindNext: () => ({ ok: true }),
         replaceAll: () => ({ ok: true, value: 0 }),
         setSearchQuery: () => ({ ok: true }),
+        setSearchScope: () => ({ ok: true }),
       },
       view: { setWrap: () => ({ ok: true }), setZoom: () => ({ ok: true }) },
       folding: {
@@ -73,6 +74,10 @@ function makeHost(
       document: { getDocumentContent: () => ({ ok: true, value: "" }) },
       search: {
         getMatchInfo: () => ({ ok: true, value: { total: 0, current: 0 } }),
+        getSearchScopeInfo: () => ({
+          ok: true,
+          value: { active: false, canScope: false, selectionSpansLines: false },
+        }),
       },
       markdown: {
         getHeadings: () => ({ ok: true, value: headings }),

@@ -93,6 +93,16 @@ export type MatchInfo = {
   current: number;
 };
 
+/** Find in selection: the editor's find scope and what the selection allows. */
+export type SearchScopeInfo = {
+  /** A scope is set (an in-selection query searches only it). */
+  active: boolean;
+  /** Something is selected, so a scope can be taken from the selection. */
+  canScope: boolean;
+  /** The selection holds a line break (find then opens limited to it). */
+  selectionSpansLines: boolean;
+};
+
 export type EditorSelectionSnapshot = {
   from: number;
   to: number;
@@ -219,6 +229,11 @@ export type EditorSearchActions = {
   /** One undoable edit; `scope` limits it to some matches (0 when they moved). */
   replaceAll: (query: SearchQuery, scope?: ReplaceScope) => EditorQueryResult<number>;
   setSearchQuery: (query: SearchQuery) => EditorActionResult;
+  /**
+   * Find in selection: take the scope from the current selection (`true`) or
+   * drop it (`false`). Disabled when turning it on with nothing selected.
+   */
+  setSearchScope: (fromSelection: boolean) => EditorActionResult;
 };
 
 /** View chrome (wrap / zoom). */
@@ -260,6 +275,7 @@ export type EditorDocumentQueries = {
 
 export type EditorSearchQueries = {
   getMatchInfo: (query: SearchQuery) => EditorQueryResult<MatchInfo>;
+  getSearchScopeInfo: () => EditorQueryResult<SearchScopeInfo>;
 };
 
 export type MarkdownHeadingSnapshot = {
@@ -383,6 +399,9 @@ export type EditorCommandRunner = {
   replaceAll: (query: SearchQuery) => number;
   setSearchQuery: (query: SearchQuery) => void;
   getMatchInfo: (query: SearchQuery) => MatchInfo;
+  /** Find in selection: returns whether a scope is set afterwards. */
+  setSearchScope: (fromSelection: boolean) => boolean;
+  getSearchScopeInfo: () => SearchScopeInfo;
   goToLine: (line: number, column?: number, length?: number) => boolean;
   toggleFold: () => boolean;
   fold: () => boolean;

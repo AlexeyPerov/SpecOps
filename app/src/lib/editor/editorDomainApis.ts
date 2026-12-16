@@ -16,6 +16,7 @@ import type {
   EditorDomainQueries,
   EditorQueryResult,
   MatchInfo,
+  SearchScopeInfo,
 } from "../types/editor";
 import type { EditorLanguageId } from "./editorLanguage";
 import { applyWrap, applyZoom } from "./editorExtensions";
@@ -38,10 +39,12 @@ import {
   editorFindNext,
   editorFindPrevious,
   editorGetMatchInfo,
+  editorGetSearchScopeInfo,
   editorReplaceAll,
   editorReplaceAndFindNext,
   editorReplaceCurrent,
   editorSetSearchQuery,
+  editorSetSearchScope,
   revealRangeEffect,
 } from "./editorSearchOps";
 import {
@@ -405,6 +408,14 @@ export function createEditorDomainApis(
         editorSetSearchQuery(view, query, searchHighlightCompartment);
         return ok();
       },
+      setSearchScope: (fromSelection) => {
+        const view = getView();
+        if (!view) {
+          return unavailable();
+        }
+        const scoped = editorSetSearchScope(view, fromSelection);
+        return scoped || !fromSelection ? ok() : disabled();
+      },
     },
     view: {
       setWrap: (value) => {
@@ -619,6 +630,13 @@ export function createEditorDomainApis(
           ok: true,
           value: editorGetMatchInfo(getView(), query),
         };
+      },
+      getSearchScopeInfo: (): EditorQueryResult<SearchScopeInfo> => {
+        const view = getView();
+        if (!view) {
+          return { ok: false, reason: "unavailable" };
+        }
+        return { ok: true, value: editorGetSearchScopeInfo(view) };
       },
     },
     markdown: {

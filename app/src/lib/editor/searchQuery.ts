@@ -15,6 +15,8 @@
  *   Cyrillic and other non-ASCII words work, and queries such as `foo(` or
  *   `@Input` still match as whole words.
  * - Case-insensitive uses the RegExp `i` flag.
+ * - In-selection (editor find only) limits matches to the find scope the
+ *   editor holds; other searches ignore it.
  */
 
 import { Text } from "@codemirror/state";
@@ -27,6 +29,12 @@ export interface SearchQuery {
   readonly caseSensitive: boolean;
   readonly wholeWord: boolean;
   readonly regexp: boolean;
+  /**
+   * Editor find only: search just the find scope (the selection captured when
+   * the option was turned on; see `searchScope.ts`). Project search and the
+   * rendered preview ignore it.
+   */
+  readonly inSelection?: boolean;
 }
 
 /** Structured validation result. Invalid regex cannot dispatch search/replace. */
@@ -183,6 +191,7 @@ export function createSearchQuery(params: {
   caseSensitive?: boolean;
   wholeWord?: boolean;
   regexp?: boolean;
+  inSelection?: boolean;
 }): SearchQuery {
   return {
     text: params.text,
@@ -190,6 +199,7 @@ export function createSearchQuery(params: {
     caseSensitive: params.caseSensitive ?? false,
     wholeWord: params.wholeWord ?? false,
     regexp: params.regexp ?? false,
+    ...(params.inSelection ? { inSelection: true } : {}),
   };
 }
 
@@ -226,6 +236,25 @@ export function findAllRangesInText(
     }
   } catch {
     return [];
+  }
+  return ranges;
+}
+
+/**
+ * Find every match inside the given ranges (sorted, non-overlapping), in
+ * document order. Each range is searched as if its text were the whole
+ * document, so a match never runs past a range edge.
+ */
+export function findAllRangesInScope(
+  text: Text,
+  query: SearchQuery,
+  scope: readonly MatchRange[],
+  limit = Infinity,
+): MatchRange[] {
+  const ranges: MatchRange[] = [];
+  for (const range of scope) {
+    if (ranges.length >= limit) break;
+    ranges.push(...findAllRangesInText(text, query, range, limit - ranges.length));
   }
   return ranges;
 }
@@ -298,11 +327,24 @@ export function expandReplacement(
 }
 
 /**
- * Limit a replace to some of the matches. Matches are named by their start
- * offset; any other match is left as it is.
+ * Limit a replace to some of the matches. `onlyAt` names matches by their
+ * start offset; `within` keeps the matches inside those ranges (sorted,
+ * non-overlapping), each searched on its own. Any other match is left as it
+ * is.
  */
 export interface ReplaceScope {
   readonly onlyAt?: ReadonlySet<number>;
+  readonly within?: readonly MatchRange[];
+}
+
+/** One cursor per scope range, or a single cursor over the whole text. */
+function scopedCursors(text: Text, compiled: CompiledQuery, scope?: ReplaceScope): RegExpCursor[] {
+  if (!scope?.within) {
+    return [createQueryCursor(text, compiled)];
+  }
+  return scope.within
+    .filter((range) => range.from < range.to)
+    .map((range) => createQueryCursor(text, compiled, range.from, Math.min(range.to, text.length)));
 }
 
 /**
@@ -328,24 +370,25 @@ export function replaceAllInString(
   let writePos = 0;
   let count = 0;
   try {
-    const cursor = createQueryCursor(text, compiled);
-    while (!cursor.next().done) {
-      const { from, to, match } = cursor.value;
-      if (scope?.onlyAt && !scope.onlyAt.has(from)) {
-        continue;
+    for (const cursor of scopedCursors(text, compiled, scope)) {
+      while (!cursor.next().done) {
+        const { from, to, match } = cursor.value;
+        if (scope?.onlyAt && !scope.onlyAt.has(from)) {
+          continue;
+        }
+        if (from > writePos) {
+          pieces.push(source.slice(writePos, from));
+        }
+        if (query.regexp) {
+          pieces.push(expandReplacement(query.replacement, match, true));
+        } else {
+          pieces.push(query.replacement);
+        }
+        count += 1;
+        // For zero-length matches (from === to) writePos stays put so the
+        // character at that offset is preserved in the output.
+        writePos = to;
       }
-      if (from > writePos) {
-        pieces.push(source.slice(writePos, from));
-      }
-      if (query.regexp) {
-        pieces.push(expandReplacement(query.replacement, match, true));
-      } else {
-        pieces.push(query.replacement);
-      }
-      count += 1;
-      // For zero-length matches (from === to) writePos stays put so the
-      // character at that offset is preserved in the output.
-      writePos = to;
     }
   } catch {
     return { text: source, count: 0 };
@@ -362,7 +405,7 @@ export function replaceAllInString(
 /**
  * Build CodeMirror change specs for an in-editor replace-all so it dispatches
  * as a single undoable transaction. Each entry is `{ from, to, insert }`.
- * `scope` keeps only the matches it names.
+ * `scope` keeps only the matches it names or holds.
  *
  * Accepts a CodeMirror {@link Text} (preferred in the editor — no
  * `doc.toString()` + re-split) or a plain string (project / string callers).
@@ -380,17 +423,18 @@ export function buildReplaceAllChanges(
   const changes: { from: number; to: number; insert: string }[] = [];
   let count = 0;
   try {
-    const cursor = createQueryCursor(text, compiled);
-    while (!cursor.next().done) {
-      const { from, to, match } = cursor.value;
-      if (scope?.onlyAt && !scope.onlyAt.has(from)) {
-        continue;
+    for (const cursor of scopedCursors(text, compiled, scope)) {
+      while (!cursor.next().done) {
+        const { from, to, match } = cursor.value;
+        if (scope?.onlyAt && !scope.onlyAt.has(from)) {
+          continue;
+        }
+        const insert = query.regexp
+          ? expandReplacement(query.replacement, match, true)
+          : query.replacement;
+        changes.push({ from, to, insert });
+        count += 1;
       }
-      const insert = query.regexp
-        ? expandReplacement(query.replacement, match, true)
-        : query.replacement;
-      changes.push({ from, to, insert });
-      count += 1;
     }
   } catch {
     return { changes: [], count: 0 };

@@ -43,6 +43,7 @@ import {
 } from "./editorTransactions";
 import type { EditorWorkbenchRuntime } from "./editorWorkbenchRuntime";
 import { bookmarkField } from "./editorBookmarks";
+import { editorSetSearchScope } from "./editorSearchOps";
 
 export type EditorViewControllerProps = {
   content: string;
@@ -676,6 +677,10 @@ export function createEditorViewController(
       return;
     }
     flushScrollTopSave(true);
+    // A find-in-selection scope belongs to the find panel's current target:
+    // the panel drops it when the target changes, and a document left in the
+    // background must not come back showing a stale one.
+    editorSetSearchScope(view, false);
     saveOutgoingSession();
 
     documentGeneration += 1;

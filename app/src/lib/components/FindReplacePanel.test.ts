@@ -16,8 +16,21 @@ function fakeRunner() {
   };
 }
 
-function mountPanel(props: Record<string, unknown>) {
-  const runner = fakeRunner();
+/** A runner with find in selection: the scope follows `setSearchScope`. */
+function scopedRunner(selection: { canScope: boolean; selectionSpansLines: boolean }) {
+  const scope = { active: false };
+  const runner = {
+    ...fakeRunner(),
+    setSearchScope: vi.fn((fromSelection: boolean) => {
+      scope.active = fromSelection && selection.canScope;
+      return scope.active;
+    }),
+    getSearchScopeInfo: vi.fn(() => ({ active: scope.active, ...selection })),
+  };
+  return { runner, scope };
+}
+
+function mountPanel(props: Record<string, unknown>, runner: ReturnType<typeof fakeRunner> = fakeRunner()) {
   const mounted = mountComponent(FindReplacePanel, {
     getEditorRunner: () => runner as unknown as EditorCommandRunner,
     ...props,
@@ -150,5 +163,107 @@ describe("FindReplacePanel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("find in selection", () => {
+    const toggle = (host: HTMLElement) =>
+      host.querySelector<HTMLButtonElement>("button[data-find-in-selection]")!;
+
+    it("limits find to the selection with the toggle and lifts it again", async () => {
+      const { runner } = scopedRunner({ canScope: true, selectionSpansLines: false });
+      const { host, input, press } = mountPanel({ findQuery: "foo" }, runner);
+      await tick();
+      expect(runner.setSearchScope).toHaveBeenLastCalledWith(false);
+      expect(toggle(host).getAttribute("aria-pressed")).toBe("false");
+
+      runner.findNext.mockClear();
+      toggle(host).click();
+      await tick();
+      expect(runner.setSearchScope).toHaveBeenLastCalledWith(true);
+      expect(toggle(host).getAttribute("aria-pressed")).toBe("true");
+      expect(input.placeholder).toBe("Find in selection");
+      expect(runner.setSearchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "foo", inSelection: true }),
+      );
+      // Turning it on highlights and counts; it does not move the selection.
+      expect(runner.findNext).not.toHaveBeenCalled();
+      press({ key: "Enter" });
+      expect(runner.findNext).toHaveBeenLastCalledWith(expect.objectContaining({ inSelection: true }));
+
+      toggle(host).click();
+      await tick();
+      expect(runner.setSearchScope).toHaveBeenLastCalledWith(false);
+      expect(runner.setSearchQuery.mock.lastCall?.[0].inSelection).toBeFalsy();
+    });
+
+    it("toggles with Alt+L and says to select text first when nothing is selected", async () => {
+      const notify = vi.fn();
+      const { runner } = scopedRunner({ canScope: false, selectionSpansLines: false });
+      const { host, press } = mountPanel({ findQuery: "foo", notify }, runner);
+      await tick();
+      press({ key: "¬", code: "KeyL", altKey: true, metaKey: true });
+      await tick();
+      expect(notify).toHaveBeenCalledWith("Select the text to search in first.");
+      expect(toggle(host).getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("opens limited to a multi-line selection and drops the scope on close", async () => {
+      const { runner } = scopedRunner({ canScope: true, selectionSpansLines: true });
+      const { host, unmount } = mountPanel({ findQuery: "foo" }, runner);
+      await tick();
+      expect(runner.setSearchScope).toHaveBeenCalledWith(true);
+      expect(toggle(host).getAttribute("aria-pressed")).toBe("true");
+      expect(runner.findNext).toHaveBeenCalledWith(
+        expect.objectContaining({ inSelection: true }),
+        { includeCurrent: true },
+      );
+      unmount();
+      expect(runner.setSearchScope).toHaveBeenLastCalledWith(false);
+    });
+
+    it("turns off when the scope's text is gone and when another document is searched", async () => {
+      vi.useFakeTimers();
+      try {
+        const { runner, scope } = scopedRunner({ canScope: true, selectionSpansLines: true });
+        let changed: () => void = () => {};
+        let setTarget: (key: string) => void = () => {};
+        const { host } = mountComponent(FindReplacePanelHarness, {
+          runner: runner as unknown as EditorCommandRunner,
+          expose: () => {},
+          exposeTarget: (fn: typeof setTarget) => { setTarget = fn; },
+          subscribeTargetChanges: (listener: () => void) => {
+            changed = listener;
+            return () => {};
+          },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(toggle(host).getAttribute("aria-pressed")).toBe("true");
+
+        scope.active = false;
+        changed();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(toggle(host).getAttribute("aria-pressed")).toBe("false");
+
+        toggle(host).click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(toggle(host).getAttribute("aria-pressed")).toBe("true");
+        runner.setSearchScope.mockClear();
+        setTarget("doc-b:editor");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(runner.setSearchScope).toHaveBeenCalledWith(false);
+        expect(toggle(host).getAttribute("aria-pressed")).toBe("false");
+        expect(runner.setSearchQuery.mock.lastCall?.[0].inSelection).toBeFalsy();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is not offered in a read-only preview", async () => {
+      const { runner } = scopedRunner({ canScope: true, selectionSpansLines: true });
+      const { host } = mountPanel({ findQuery: "foo", readOnly: true }, runner);
+      await tick();
+      expect(toggle(host)).toBeNull();
+      expect(runner.setSearchScope).not.toHaveBeenCalledWith(true);
+    });
   });
 });

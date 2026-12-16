@@ -73,6 +73,11 @@ export function editorHostToCommandRunner(host: EditorHost): EditorCommandRunner
       const result = host.queries.search.getMatchInfo(query);
       return result.ok ? result.value : { total: 0, current: 0 };
     },
+    setSearchScope: (fromSelection) => host.actions.search.setSearchScope(fromSelection).ok && fromSelection,
+    getSearchScopeInfo: () => {
+      const result = host.queries.search.getSearchScopeInfo();
+      return result.ok ? result.value : { active: false, canScope: false, selectionSpansLines: false };
+    },
     goToLine: (line, column, length) =>
       host.actions.navigation.goToLine(line, column, length).ok,
     toggleFold: () => host.actions.folding.toggle().ok,

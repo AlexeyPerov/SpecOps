@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-16 13:36 MSK — Release 0.4.8
+
+- Bumped application version from 0.4.7 to 0.4.8.
+
 ## 2026-12-14 23:36 MSK — Shortcuts with Option or Shift that report a different character
 
 - The app keymap matched a chord by the character the browser reports (`KeyboardEvent.key`), which is not always the key the binding names. Measured in WebKit on macOS (ABC layout): Option changes the character even with Cmd held, so Cmd+Alt+P arrives as "π", Cmd+Alt+[ as "“" and Cmd+Alt+1 as "¡"; with Ctrl, Shift is applied, so Ctrl+Shift+[ arrives as "{" (Chromium on Windows reports the same). Cmd+Shift+] / [ and Cmd+Shift+, arrive as "]", "[" and ",", so tab next/previous and the theme pane shortcut were not affected on macOS.

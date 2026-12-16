@@ -42,6 +42,7 @@ function makeHost(
         replaceAll: () => ({ ok: true, value: 0 }),
         setSearchQuery: () => ({ ok: true }),
         setSearchScope: () => ({ ok: true }),
+        selectAllMatches: () => ({ ok: true, value: 0 }),
       },
       view: { setWrap: () => ({ ok: true }), setZoom: () => ({ ok: true }) },
       folding: {

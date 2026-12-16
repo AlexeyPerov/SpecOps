@@ -234,6 +234,11 @@ export type EditorSearchActions = {
    * drop it (`false`). Disabled when turning it on with nothing selected.
    */
   setSearchScope: (fromSelection: boolean) => EditorActionResult;
+  /**
+   * Select every match as a multi-range selection and focus the editor, so
+   * typing edits them all. The value is how many were selected (capped).
+   */
+  selectAllMatches: (query: SearchQuery) => EditorQueryResult<number>;
 };
 
 /** View chrome (wrap / zoom). */
@@ -402,6 +407,8 @@ export type EditorCommandRunner = {
   /** Find in selection: returns whether a scope is set afterwards. */
   setSearchScope: (fromSelection: boolean) => boolean;
   getSearchScopeInfo: () => SearchScopeInfo;
+  /** Select every match and focus the editor; returns how many were selected. */
+  selectAllMatches: (query: SearchQuery) => number;
   goToLine: (line: number, column?: number, length?: number) => boolean;
   toggleFold: () => boolean;
   fold: () => boolean;

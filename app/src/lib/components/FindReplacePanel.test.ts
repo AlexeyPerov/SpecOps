@@ -165,6 +165,49 @@ describe("FindReplacePanel", () => {
     }
   });
 
+  describe("select all matches (Alt+Enter)", () => {
+    function mountWithSelect(selected: number, total: number, props: Record<string, unknown> = {}) {
+      const notify = vi.fn();
+      const runner = { ...fakeRunner(), selectAllMatches: vi.fn(() => selected) };
+      runner.getMatchInfo.mockReturnValue({ total, current: 1 });
+      const mounted = mountPanel({ findQuery: "foo", notify, ...props }, runner);
+      return { ...mounted, notify, runner };
+    }
+
+    it("selects every match from the find or replace field", async () => {
+      const { host, runner, notify, press } = mountWithSelect(3, 3);
+      await tick();
+      runner.findNext.mockClear();
+      press({ key: "Enter", altKey: true });
+      expect(runner.selectAllMatches).toHaveBeenCalledWith(expect.objectContaining({ text: "foo" }));
+      expect(runner.findNext).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenLastCalledWith("Selected 3 matches.");
+      const replace = host.querySelector<HTMLInputElement>("input[aria-label='Replace']")!;
+      press({ key: "Enter", altKey: true }, replace);
+      expect(runner.selectAllMatches).toHaveBeenCalledTimes(2);
+      expect(runner.replaceAndFindNext).not.toHaveBeenCalled();
+    });
+
+    it("says when only the first matches were selected, or none", async () => {
+      const capped = mountWithSelect(10_000, 12_345);
+      await tick();
+      capped.press({ key: "Enter", altKey: true });
+      expect(capped.notify).toHaveBeenLastCalledWith("Selected the first 10000 of 12345 matches.");
+      const none = mountWithSelect(0, 0);
+      await tick();
+      none.press({ key: "Enter", altKey: true });
+      expect(none.notify).toHaveBeenLastCalledWith("No matches to select.");
+    });
+
+    it("is not offered in a read-only preview", async () => {
+      const { runner, notify, press } = mountWithSelect(3, 3, { readOnly: true });
+      await tick();
+      press({ key: "Enter", altKey: true });
+      expect(runner.selectAllMatches).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenLastCalledWith("Selecting every match works in the editor, not in the preview.");
+    });
+  });
+
   describe("find in selection", () => {
     const toggle = (host: HTMLElement) =>
       host.querySelector<HTMLButtonElement>("button[data-find-in-selection]")!;

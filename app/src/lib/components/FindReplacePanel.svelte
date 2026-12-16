@@ -226,6 +226,30 @@
     }
   }
 
+  /**
+   * Turn every match into a selection (multi-cursor) and hand focus to the
+   * editor, so typing edits them all; Escape there keeps just the main one.
+   */
+  function selectAllMatches(): void {
+    if (!canSearch) return;
+    const runner = getEditorRunner();
+    if (readOnly || !runner?.selectAllMatches) {
+      notify("Selecting every match works in the editor, not in the preview.");
+      return;
+    }
+    const selected = runner.selectAllMatches(query);
+    if (selected === 0) {
+      notify("No matches to select.");
+      return;
+    }
+    updateMatchInfo();
+    notify(
+      selected < matchCount
+        ? `Selected the first ${selected} of ${matchCount} matches.`
+        : `Selected ${selected} match${selected === 1 ? "" : "es"}.`,
+    );
+  }
+
   function replaceAll(): void {
     if (!canSearch || readOnly) return;
     const runner = getEditorRunner();
@@ -321,6 +345,15 @@
         toggle();
         return;
       }
+    }
+
+    // Alt+Enter (Option+Enter): select every match, from either field.
+    if (event.key === "Enter" && event.altKey && !isMod && !event.shiftKey) {
+      if (event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      selectAllMatches();
+      return;
     }
 
     if (event.key === "Enter") {
@@ -495,6 +528,9 @@
         oninput={scheduleSearch}
         aria-invalid={Boolean(queryError)}
         aria-label="Find"
+        title={readOnly
+          ? "Enter: next match · Shift+Enter: previous"
+          : "Enter: next match · Shift+Enter: previous · Alt+Enter: select all matches"}
       />
       <span class="fr-counter" class:fr-counter-empty={noMatches} aria-live="polite">{matchCountText}</span>
       <button

@@ -43,6 +43,7 @@ import {
   editorReplaceAll,
   editorReplaceAndFindNext,
   editorReplaceCurrent,
+  editorSelectAllMatches,
   editorSetSearchQuery,
   editorSetSearchScope,
   revealRangeEffect,
@@ -415,6 +416,18 @@ export function createEditorDomainApis(
         }
         const scoped = editorSetSearchScope(view, fromSelection);
         return scoped || !fromSelection ? ok() : disabled();
+      },
+      selectAllMatches: (query): EditorQueryResult<number> => {
+        const view = getView();
+        if (!view) {
+          return { ok: false, reason: "unavailable" };
+        }
+        const count = editorSelectAllMatches(view, query);
+        if (count > 0) {
+          view.focus();
+          updateCursor();
+        }
+        return { ok: true, value: count };
       },
     },
     view: {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-16 17:23 MSK — Select all matches with Alt+Enter
+
+- In in-file Find, Alt+Enter (Option+Enter on macOS) in the find or replace field selects every match as a multi-cursor selection and moves focus to the editor, so typing edits them all. Escape in the editor then keeps just the main cursor; the find panel stays open. The match the selection was on, or else the next one, becomes the main selection and is scrolled into view. With "In selection" on, only the matches inside the selection are selected. Empty regex matches (such as `^`) become cursors, and folds hiding a match are opened.
+- At most 10,000 matches are selected, the first ones; the status line says "Selected the first N of M matches." when there are more, "Selected N matches." otherwise, and "No matches to select." when there are none. The rendered Markdown preview does not offer it and says so.
+- The find field's tooltip lists Enter, Shift+Enter and Alt+Enter.
+- Validation: new tests cover selecting every match, the main selection, no matches, the find scope, the limit, empty matches and unfolding; panel tests cover Alt+Enter from both fields, the status messages and the preview. All 366 frontend test files / 3,718 tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. Checked in the app's editor running in a browser (no desktop backend): Alt+Enter selected 4 matches, typing renamed all four, Escape kept one cursor. The desktop app was not rebuilt.
+
 ## 2026-12-16 17:17 MSK — Find in selection
 
 - In-file Find has an "In selection" option (the button after `.*`, or Alt+L; Cmd+Option+L also works on macOS). Turning it on limits the search to the current selection, every range when there are several cursors. Matches, the "N of M" count, Find Next/Previous (which wrap within the selection), Replace and Replace All then stay inside it. Replace All reports "… in the selection". With nothing selected, the option stays off and the status line says to select text first.

@@ -297,18 +297,77 @@ export function revealRangeEffect(view: EditorView, from: number, to: number) {
 }
 
 function selectMatch(view: EditorView, range: { from: number; to: number }): void {
-  // A match hidden inside a collapsed fold would be selected but invisible.
+  view.dispatch({
+    selection: EditorSelection.range(range.from, range.to),
+    effects: [...unfoldEffectsFor(view, [range]), revealRangeEffect(view, range.from, range.to)],
+    userEvent: "select.search",
+  });
+}
+
+/**
+ * Unfold the folds that hide any of `ranges` (sorted, non-overlapping): a
+ * match inside a collapsed fold would be selected but invisible.
+ */
+function unfoldEffectsFor(view: EditorView, ranges: readonly MatchRange[]) {
   const unfold: ReturnType<typeof unfoldEffect.of>[] = [];
-  foldedRanges(view.state).between(range.from, range.to, (from, to) => {
-    if (from < range.to && to > range.from) {
+  if (ranges.length === 0) return unfold;
+  foldedRanges(view.state).between(ranges[0]!.from, ranges.at(-1)!.to, (from, to) => {
+    // First range ending after the fold start; it is hidden if it starts before the fold end.
+    let low = 0;
+    let high = ranges.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (ranges[mid]!.to > from) high = mid;
+      else low = mid + 1;
+    }
+    const range = ranges[low];
+    if (range && range.from < to) {
       unfold.push(unfoldEffect.of({ from, to }));
     }
   });
+  return unfold;
+}
+
+/** Most matches Select All Matches turns into selections; more makes editing crawl. */
+export const MAX_SELECTED_MATCHES = 10_000;
+
+/**
+ * Select every match (only those in the find scope for an in-selection query)
+ * as one multi-range selection, so typing edits them all. The match the
+ * selection is on, else the next one, becomes the main selection. Returns how
+ * many were selected, at most `limit` (the first ones); 0 changes nothing.
+ */
+export function editorSelectAllMatches(
+  view: EditorView | undefined,
+  query: SearchQuery,
+  limit = MAX_SELECTED_MATCHES,
+): number {
+  if (!view || !query.text) {
+    return 0;
+  }
+  const { doc, selection } = view.state;
+  const scope = queryScope(view.state, query);
+  const matches = scope
+    ? findAllRangesInScope(doc, query, scope, limit)
+    : findAllRangesInText(doc, query, undefined, limit);
+  if (matches.length === 0) {
+    return 0;
+  }
+  const sel = selection.main;
+  let mainIndex = matches.findIndex((match) => match.from === sel.from && match.to === sel.to);
+  if (mainIndex < 0) {
+    mainIndex = Math.max(0, matches.findIndex((match) => match.from >= sel.from));
+  }
+  const main = matches[mainIndex]!;
   view.dispatch({
-    selection: EditorSelection.range(range.from, range.to),
-    effects: [...unfold, revealRangeEffect(view, range.from, range.to)],
+    selection: EditorSelection.create(
+      matches.map((match) => EditorSelection.range(match.from, match.to)),
+      mainIndex,
+    ),
+    effects: [...unfoldEffectsFor(view, matches), revealRangeEffect(view, main.from, main.to)],
     userEvent: "select.search",
   });
+  return matches.length;
 }
 
 export function editorFindNext(

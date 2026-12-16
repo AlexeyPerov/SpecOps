@@ -71,6 +71,37 @@ describe("commandBindings", () => {
     expect(rows.some((row) => row.id === "file.openRecent")).toBe(false);
   });
 
+  it("lists the extra default shortcuts of the current platform", () => {
+    const restore = mockNavigatorPlatform("MacIntel");
+    const rows = listShortcutCommands(commandDefinitions, {});
+    restore();
+    expect(rows.find((row) => row.id === "tab.next")?.alternates).toEqual(["Ctrl+Tab"]);
+    expect(rows.find((row) => row.id === "tab.previous")?.alternates).toEqual([
+      "Ctrl+Shift+Tab",
+    ]);
+    expect(rows.find((row) => row.id === "edit.findNext")?.alternates).toEqual(["F3"]);
+    expect(rows.find((row) => row.id === "file.save")?.alternates).toEqual([]);
+  });
+
+  it("lists no extra shortcuts on Windows and Linux", () => {
+    const restore = mockNavigatorPlatform("Win32");
+    const rows = listShortcutCommands(commandDefinitions, {});
+    restore();
+    expect(rows.every((row) => row.alternates.length === 0)).toBe(true);
+  });
+
+  it("drops extra shortcuts that were rebound or taken by another command", () => {
+    const restore = mockNavigatorPlatform("MacIntel");
+    const rebound = listShortcutCommands(commandDefinitions, { "tab.next": { mac: "Cmd+Alt+N" } });
+    const taken = listShortcutCommands(commandDefinitions, { "file.save": { mac: "Ctrl+Tab" } });
+    restore();
+    expect(rebound.find((row) => row.id === "tab.next")?.alternates).toEqual([]);
+    expect(taken.find((row) => row.id === "tab.next")?.alternates).toEqual([]);
+    expect(taken.find((row) => row.id === "tab.previous")?.alternates).toEqual([
+      "Ctrl+Shift+Tab",
+    ]);
+  });
+
   it("detects keymap conflicts", () => {
     const merged = mergeCommandDefinitionsWithOverrides(commandDefinitions, {});
     expect(findKeymapConflict(merged, "file.new", "Cmd+S", "mac")).toBe("file.save");

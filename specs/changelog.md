@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16 15:26 MSK — Settings shows extra default shortcuts
+
+- Keyboard shortcuts in Settings now list a command's extra default chords beside its main shortcut, for example ⌃Tab beside Next Tab, ⌃⇧Tab beside Previous Tab and F3 beside Find Next on macOS. They are shown as plain key labels (not clickable); clicking the main shortcut still rebinds the command. A tooltip and the section note say that rebinding removes them. An extra chord is listed only while it still runs the command: once the command is rebound on that platform, or another command's binding takes the chord, it disappears from the row.
+- Validation: tests for the listed extra chords on macOS and on Windows/Linux (none), for rebound and taken chords, and a component test of the Settings rows. All frontend tests pass; Svelte/TypeScript checks report zero errors or warnings. Not checked in the desktop app.
+
 ## 2026-12-16 14:16 MSK — Find in Project searches unsaved editor text
 
 - Open files with unsaved changes are searched in their editor text instead of the copy on disk, for both the native engine and the JavaScript fallback. Their results come from the same engine as in-file Find, so opening one selects the text you see. Disk results for those files are dropped, including matches that no longer exist after the edit. Include/exclude patterns and the skipped folders and binary formats still apply. Edited files that would be left out of the disk scan (for example gitignored ones) are still searched, because they are open.

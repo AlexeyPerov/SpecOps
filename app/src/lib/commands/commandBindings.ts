@@ -182,30 +182,40 @@ export function mergeCommandDefinitionsWithOverrides(
   });
 }
 
+export interface ShortcutCommandRow {
+  id: AppCommandId;
+  label: string;
+  binding: CommandBinding;
+  /** Extra default chords that run this command on the current platform. */
+  alternates: string[];
+  isCustomized: boolean;
+}
+
 export function listShortcutCommands(
   definitions: CommandDefinition[],
   overrides: CommandBindingOverrides,
-): Array<{ id: AppCommandId; label: string; binding: CommandBinding; isCustomized: boolean }> {
-  const platform = isMacOs() ? "mac" : "windows";
-  const rows: Array<{
-    id: AppCommandId;
-    label: string;
-    binding: CommandBinding;
-    isCustomized: boolean;
-  }> = [];
+): ShortcutCommandRow[] {
+  const platform = currentKeymapPlatform();
+  const merged = mergeCommandDefinitionsWithOverrides(definitions, overrides);
+  const keymap = expandPlatformKeymaps(merged, platform);
+  const rows: ShortcutCommandRow[] = [];
 
-  for (const definition of definitions) {
-    const binding = getEffectiveBinding(definition, overrides);
+  for (const definition of merged) {
+    const binding = definition.binding;
     if (!binding || binding[platform] === "none") {
       continue;
     }
-    const override = overrides[definition.id];
-    const isCustomized = Boolean(override?.[platform]);
+    // Only alternates that still reach this command (not taken by another binding).
+    const alternates = (definition.alternateBindings?.[platform] ?? []).filter((alternate) => {
+      const token = bindingToKeymapToken(alternate, platform);
+      return token !== null && keymap[token] === definition.id;
+    });
     rows.push({
       id: definition.id,
       label: definition.label,
       binding,
-      isCustomized,
+      alternates,
+      isCustomized: Boolean(overrides[definition.id]?.[platform]),
     });
   }
 

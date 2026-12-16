@@ -86,7 +86,8 @@
   <h3>Keyboard shortcuts</h3>
   <p class="settings-section-note">
     Click a shortcut, then press the new key combination. Press Escape to cancel. Changes apply
-    immediately and are saved with your other settings.
+    immediately and are saved with your other settings. Extra shortcuts shown beside a command
+    also run it; changing that command's shortcut removes them.
   </p>
   {#if conflictMessage}
     <p class="shortcuts-conflict" role="alert">{conflictMessage}</p>
@@ -96,6 +97,14 @@
       <li class="shortcuts-row">
         <span class="shortcuts-label">{row.label}</span>
         <div class="shortcuts-actions">
+          {#each row.alternates as alternate (alternate)}
+            <kbd
+              class="shortcuts-alternate"
+              title="Also runs this command. Changing the shortcut removes it."
+            >
+              {formatBindingForDisplay(alternate)}
+            </kbd>
+          {/each}
           <button
             type="button"
             class="shortcuts-binding"
@@ -195,6 +204,15 @@
   .shortcuts-binding-recording {
     border-color: var(--color-accent);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+
+  .shortcuts-alternate {
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-size: 0.75rem;
   }
 
   .shortcuts-reset {

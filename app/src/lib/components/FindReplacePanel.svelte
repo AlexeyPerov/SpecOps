@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from "svelte";
-  import type { EditorCommandRunner } from "../types/editor";
+  import type { FindTarget } from "../editor/previewSearch";
   import type { EditorFindRequest } from "../editor/editorToolController";
   import {
     createSearchQuery,
@@ -21,9 +21,21 @@
     getSelectionSeed = () => "",
     /** Focus / next / previous requests from commands while the panel is open. */
     findRequest = { kind: "focus", nonce: 0 } as EditorFindRequest,
-    getEditorRunner = (() => null) as () => EditorCommandRunner | null,
+    /** The active editor, or a rendered preview's search when one is shown. */
+    getEditorRunner = (() => null) as () => FindTarget | null,
     notify = (_message: string) => {},
-    documentId = null as string | null,
+    /**
+     * Identifies what is being searched (document + editor/preview); the
+     * query is re-applied when it changes.
+     */
+    targetKey = null as string | null,
+    /** Searching a read-only view (rendered preview): no replace. */
+    readOnly = false,
+    /**
+     * Notifies when the searched text may have changed (edits, re-render) or
+     * the selection moved, so the "N of M" counter stays current.
+     */
+    subscribeTargetChanges = null as ((listener: () => void) => () => void) | null,
     onClose = () => {},
   }: {
     findQuery?: string;
@@ -33,9 +45,11 @@
     findRegexp?: boolean;
     getSelectionSeed?: () => string;
     findRequest?: EditorFindRequest;
-    getEditorRunner?: () => EditorCommandRunner | null;
+    getEditorRunner?: () => FindTarget | null;
     notify?: (message: string) => void;
-    documentId?: string | null;
+    targetKey?: string | null;
+    readOnly?: boolean;
+    subscribeTargetChanges?: ((listener: () => void) => () => void) | null;
     onClose?: () => void;
   } = $props();
 
@@ -46,6 +60,7 @@
   let currentMatch = $state(0);
   // Imperative timer — not reactive state.
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let countTimer: ReturnType<typeof setTimeout> | null = null;
   let showReplace = $state(true);
   let mounted = false;
   /** Last request nonce handled, so a re-render does not replay a request. */
@@ -140,7 +155,7 @@
   }
 
   function replaceCurrent(): void {
-    if (!canSearch) return;
+    if (!canSearch || readOnly) return;
     const replaced = getEditorRunner()?.replaceAndFindNext(query) ?? false;
     if (replaced) {
       updateMatchInfo();
@@ -150,7 +165,7 @@
   }
 
   function replaceAll(): void {
-    if (!canSearch) return;
+    if (!canSearch || readOnly) return;
     const runner = getEditorRunner();
     const count = runner?.replaceAll(query) ?? 0;
     notify(`Replaced ${count} occurrence(s).`);
@@ -300,6 +315,10 @@
       clearTimeout(searchTimer);
       searchTimer = null;
     }
+    if (countTimer) {
+      clearTimeout(countTimer);
+      countTimer = null;
+    }
     getEditorRunner()?.setSearchQuery(createSearchQuery({ text: "", regexp: false }));
   });
 
@@ -327,18 +346,18 @@
     });
   });
 
-  // Re-apply the current query to the editor when this pane switches to a different
-  // document.
+  // Re-apply the current query when the search target changes: another document
+  // in this pane, or the same Markdown file switching between editor and preview.
   //
-  // Deliberately depends on `documentId` alone. `query` is a `$derived` that builds a
+  // Deliberately depends on `targetKey` alone. `query` is a `$derived` that builds a
   // fresh object on every keystroke, so tracking it made this effect run the whole
   // search synchronously on each input — a compartment reconfigure (which rebuilds the
   // highlight decorations) plus a full-document match count — and then
   // `scheduleSearch`'s 120 ms timer did the same work again a moment later. The
   // debounce was doing nothing. Typing, and the three option toggles, all go through
-  // `scheduleSearch`; this effect only covers the document switch.
+  // `scheduleSearch`; this effect only covers the target switch.
   $effect(() => {
-    if (!mounted || !documentId) {
+    if (!mounted || !targetKey) {
       return;
     }
     untrack(() => {
@@ -349,24 +368,52 @@
       }
     });
   });
+
+  // Keep "N of M" current while the text is edited or the caret moves: the count
+  // used to stay frozen until the next Find action.
+  $effect(() => {
+    const subscribe = subscribeTargetChanges;
+    if (!subscribe) {
+      return;
+    }
+    const unsubscribe = subscribe(() => {
+      if (!mounted) return;
+      if (countTimer) clearTimeout(countTimer);
+      countTimer = setTimeout(() => {
+        countTimer = null;
+        if (mounted && findQuery) updateMatchInfo();
+      }, 200);
+    });
+    return () => {
+      unsubscribe();
+      if (countTimer) {
+        clearTimeout(countTimer);
+        countTimer = null;
+      }
+    };
+  });
 </script>
 
 <search bind:this={panelEl} class="find-replace-panel" aria-label="Find and Replace">
   <div class="fr-row">
-    <button
-      type="button"
-      class="fr-chevron"
-      title={showReplace ? "Hide replace" : "Show replace"}
-      onclick={() => (showReplace = !showReplace)}
-    >
-      {showReplace ? "▾" : "▸"}
-    </button>
+    {#if readOnly}
+      <div class="fr-chevron-spacer"></div>
+    {:else}
+      <button
+        type="button"
+        class="fr-chevron"
+        title={showReplace ? "Hide replace" : "Show replace"}
+        onclick={() => (showReplace = !showReplace)}
+      >
+        {showReplace ? "▾" : "▸"}
+      </button>
+    {/if}
     <div class="fr-field-group">
       <input
         type="text"
         class="fr-input"
         class:fr-input-error={Boolean(queryError) || noMatches}
-        placeholder="Find"
+        placeholder={readOnly ? "Find in preview" : "Find"}
         bind:value={findQuery}
         bind:this={findInputEl}
         oninput={scheduleSearch}
@@ -418,7 +465,7 @@
   {#if queryError}
     <div class="fr-error" role="alert">{queryError}</div>
   {/if}
-  {#if showReplace}
+  {#if showReplace && !readOnly}
     <div class="fr-row">
       <div class="fr-chevron-spacer"></div>
       <div class="fr-field-group">

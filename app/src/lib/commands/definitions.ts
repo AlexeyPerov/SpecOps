@@ -38,7 +38,8 @@ export const commandDefinitions: CommandDefinition[] = [
     searchTerms: ["git", "vc"],
     paletteIntent: "palette",
     availability: "workspace",
-    binding: { mac: "Cmd+Shift+G", windows: "Ctrl+Shift+G" },
+    // Control on macOS too (as other editors do), leaving Cmd+Shift+G to Find Previous.
+    binding: { mac: "Ctrl+Shift+G", windows: "Ctrl+Shift+G" },
   },
   {
     id: "app.newWindow",
@@ -97,7 +98,8 @@ export const commandDefinitions: CommandDefinition[] = [
     searchTerms: ["search", "match", "previous result"],
     paletteIntent: "palette",
     availability: "document",
-    binding: { mac: "Shift+F3", windows: "Shift+F3" },
+    binding: { mac: "Cmd+Shift+G", windows: "Shift+F3" },
+    alternateBindings: { mac: ["Shift+F3"] },
   },
   {
     id: "app.toggleGoTo",

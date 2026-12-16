@@ -315,6 +315,11 @@ export function createEditorViewController(
         if (destroyed) {
           return;
         }
+        if (update.docChanged && hostRegistration) {
+          // Any change, including store-driven ones (reload, the same document
+          // edited in another pane), so match counters stay current.
+          deps.workbench.publishDocumentChange(hostRegistration.identity);
+        }
         if (update.docChanged && !transactionHasStoreOrigin(update.transactions)) {
           // The new content string IS the editor/store agreement: record it by
           // reference so the next `update()` pass can short-circuit without

@@ -45,6 +45,8 @@
   import { getEditorWorkbenchRuntime } from "../editor/editorWorkbenchContext";
   import { getEditorToolController } from "../editor/editorToolContext";
   import type { EditorToolSnapshot } from "../editor/editorToolController";
+  import { createPreviewSearch, type FindTarget } from "../editor/previewSearch";
+  import { createSearchQuery } from "../editor/searchQuery";
   import { updateLiveEditorTabs, partitionImmediateAndDeferred } from "../editor/editorTabKeepAlive";
 
   let {
@@ -152,6 +154,14 @@
    * query instead of the panel reopening with stale text.
    */
   function readFindSeed(): string {
+    const previewRoot = findInPreview ? activePreviewRoot() : null;
+    if (previewRoot) {
+      // Selected text in the rendered preview.
+      const selection = previewRoot.ownerDocument.getSelection();
+      const text = selection && !selection.isCollapsed && selection.anchorNode
+        && previewRoot.contains(selection.anchorNode) ? selection.toString() : "";
+      return text.length <= 500 && !text.includes("\n") ? text : "";
+    }
     const host = getActiveEditorHost();
     const selResult = host?.queries.selection.getSelection();
     if (!host || !selResult?.ok || selResult.value.empty) {
@@ -170,6 +180,33 @@
   }
 
   let paneSectionEl = $state<HTMLElement | null>(null);
+
+  /** The rendered Markdown preview of the visible tab, when it is shown on its own. */
+  function activePreviewRoot(): HTMLElement | null {
+    return paneSectionEl?.querySelector<HTMLElement>(
+      ".editor-tab-slot:not(.editor-tab-slot-hidden) .markdown-preview-standalone",
+    ) ?? null;
+  }
+
+  const previewSearch = createPreviewSearch(activePreviewRoot);
+
+  /** Find runs over what is on screen: the rendered preview in preview-only mode. */
+  function getFindTarget(): FindTarget | null {
+    return findInPreview && activePreviewRoot() ? previewSearch : getActiveEditorRunner();
+  }
+
+  /** Text edits, caret moves and preview re-renders — for the live match count. */
+  const previewChangeListeners = new Set<() => void>();
+  function subscribeFindTargetChanges(listener: () => void): () => void {
+    const stopDocument = workbench.subscribeDocumentChange(listener);
+    const stopCursor = workbench.subscribeCursorStatus(() => listener());
+    previewChangeListeners.add(listener);
+    return () => {
+      stopDocument();
+      stopCursor();
+      previewChangeListeners.delete(listener);
+    };
+  }
 
   const layout = $derived(session.editorLayout);
   const selectedTab = $derived(paneActiveTab(layout, paneId));
@@ -212,6 +249,33 @@
   // asking for it here was a second full markdown parse per keystroke whose result was
   // thrown away.
   const documentView = $derived(deriveAppShellDocumentViewMemoized(paneDocument));
+
+  /** Same condition MarkdownEditorPane uses to render the preview on its own. */
+  const findInPreview = $derived(
+    documentView.isMarkdownDocument
+      && !paneDocument?.fileMissing
+      && (paneDocument?.content.length ?? 0) > 0
+      && paneDocument?.markdownViewMode === "preview",
+  );
+  const findTargetKey = $derived(
+    paneDocument ? `${paneDocument.id}:${findInPreview ? "preview" : "editor"}` : null,
+  );
+
+  // Switching between editor and preview: drop the highlights of the target that
+  // is no longer searched (the find panel re-applies the query to the new one).
+  let previousFindInPreview = false;
+  $effect(() => {
+    const inPreview = findInPreview;
+    untrack(() => {
+      if (inPreview === previousFindInPreview) return;
+      previousFindInPreview = inPreview;
+      if (inPreview) {
+        getActiveEditorRunner()?.setSearchQuery(createSearchQuery({ text: "" }));
+      } else {
+        previewSearch.clear();
+      }
+    });
+  });
   const imagePreviewVersion = $derived.by(() => {
     const fingerprint = paneDocument?.diskFingerprint;
     return fingerprint ? `${fingerprint.mtimeMs}-${fingerprint.sizeBytes}` : "";
@@ -270,6 +334,14 @@
           paneDocument?.filePath ?? null,
         ),
   );
+
+  // The preview re-renders after edits; let the find panel recount.
+  $effect(() => {
+    void activePreviewHtml;
+    untrack(() => {
+      for (const listener of previewChangeListeners) listener();
+    });
+  });
 
   let confirmingDocumentId = $state<string | null>(null);
 
@@ -649,9 +721,11 @@
       }
       getSelectionSeed={readFindSeed}
       findRequest={toolSnapshot.findRequest}
-      getEditorRunner={getActiveEditorRunner}
+      getEditorRunner={getFindTarget}
       {notify}
-      documentId={paneDocument?.id ?? null}
+      targetKey={findTargetKey}
+      readOnly={findInPreview}
+      subscribeTargetChanges={subscribeFindTargetChanges}
       onClose={() => editorTools.close({ restoreFocus: true })}
     />
   {/if}

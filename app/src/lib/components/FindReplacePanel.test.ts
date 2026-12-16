@@ -121,4 +121,34 @@ describe("FindReplacePanel", () => {
     press({ key: "Enter" }, replace);
     expect(runner.replaceAndFindNext).toHaveBeenCalledTimes(1);
   });
+
+  it("hides replace when searching a read-only preview", async () => {
+    const { host, press, runner } = mountPanel({ findQuery: "foo", replaceValue: "bar", readOnly: true });
+    await tick();
+    expect(host.querySelector("input[aria-label='Replace']")).toBeNull();
+    expect(host.querySelector<HTMLInputElement>("input[aria-label='Find']")!.placeholder).toBe("Find in preview");
+    press({ key: "Enter", metaKey: true });
+    expect(runner.replaceAll).not.toHaveBeenCalled();
+  });
+
+  it("recounts matches when the searched text changes", async () => {
+    vi.useFakeTimers();
+    try {
+      let notify: () => void = () => {};
+      const subscribeTargetChanges = vi.fn((listener: () => void) => {
+        notify = listener;
+        return () => {};
+      });
+      const { host, runner } = mountPanel({ findQuery: "foo", subscribeTargetChanges });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.querySelector(".fr-counter")?.textContent).toBe("1 of 3");
+      runner.getMatchInfo.mockReturnValue({ total: 5, current: 0 });
+      notify();
+      notify();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(host.querySelector(".fr-counter")?.textContent).toBe("5 found");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

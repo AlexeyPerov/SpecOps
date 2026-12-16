@@ -87,6 +87,8 @@
     running: false,
     status: "",
     filters: { include: "", exclude: "", useIgnoreFiles: true },
+    dock: "bottom",
+    widthPx: 380,
   };
 
   // Re-export so +page.svelte can `import type { AppShellHostBound }`.
@@ -596,6 +598,10 @@
     onOpenResult: handleProjectSearchOpenResult,
     filters: psPanel.filters,
     onFiltersChange: (patch) => overlayHost?.setProjectSearchFilters(patch),
+    dock: psPanel.dock,
+    widthPx: psPanel.widthPx,
+    onDockChange: (dock) => overlayHost?.setProjectSearchDock(dock),
+    onWidthChange: (widthPx) => overlayHost?.setProjectSearchWidth(widthPx),
   }}
   activityRail={{
     show: true,

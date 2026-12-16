@@ -57,7 +57,13 @@
   } from "../../services/nativeWorkspaceSearch";
   import { listWorkspaceFilesNative } from "../../services/nativeWorkspaceListing";
   import { escapeRegexForSearch } from "../../editor/searchQuery";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import {
+    DEFAULT_PROJECT_SEARCH_LAYOUT,
+    readProjectSearchLayout,
+    writeProjectSearchLayout,
+    type ProjectSearchDock,
+  } from "../../services/projectSearchPrefs";
 
   interface Props {
     activeWorkspaceRoot: string | null;
@@ -134,6 +140,10 @@
   // -------------------------------------------------------------------------
   let projectSearchOpen = $state(false);
   let projectSearchHeightPx = $state(DEFAULT_CONSOLE_HEIGHT_PX);
+  let projectSearchDock = $state<ProjectSearchDock>(DEFAULT_PROJECT_SEARCH_LAYOUT.dock);
+  let projectSearchWidthPx = $state(DEFAULT_PROJECT_SEARCH_LAYOUT.widthPx);
+  /** Set once the user changes the layout, so a late prefs read cannot undo it. */
+  let projectSearchLayoutTouched = false;
   let projectSearchFocusReplace = $state(false);
   let projectSearchQuery = $state("");
   let projectSearchReplace = $state("");
@@ -448,12 +458,24 @@
     }
   }
 
-  /**
-   * Find-in-Project panel height is not persisted yet (no dedicated pref store);
-   * the commit hook is a no-op so the resize handle still works in-session.
-   */
+  // Restore where the panel was docked and how large it was.
+  onMount(() => {
+    void readProjectSearchLayout().then((layout) => {
+      if (projectSearchLayoutTouched) return;
+      projectSearchDock = layout.dock;
+      projectSearchHeightPx = layout.heightPx;
+      projectSearchWidthPx = layout.widthPx;
+    });
+  });
+
+  /** Save the panel layout (dock, height, width) after a resize or a dock change. */
   function persistProjectSearchHeightNow(): void {
-    // intentionally empty — height resets to default each session.
+    projectSearchLayoutTouched = true;
+    void writeProjectSearchLayout({
+      dock: projectSearchDock,
+      heightPx: projectSearchHeightPx,
+      widthPx: projectSearchWidthPx,
+    }).catch(() => {});
   }
 
   function refreshQuickOpenCatalog(): void {
@@ -718,6 +740,8 @@
     running: projectSearchRunning,
     status: projectSearchStatus,
     filters: projectSearchFilters,
+    dock: projectSearchDock,
+    widthPx: projectSearchWidthPx,
   });
 
 
@@ -779,7 +803,18 @@
     scheduleProjectSearch(0);
   }
   function setProjectSearchHeight(heightPx: number): void {
+    projectSearchLayoutTouched = true;
     projectSearchHeightPx = heightPx;
+  }
+  function setProjectSearchWidth(widthPx: number): void {
+    projectSearchLayoutTouched = true;
+    projectSearchWidthPx = widthPx;
+  }
+  function setProjectSearchDock(dock: ProjectSearchDock): void {
+    if (dock === projectSearchDock) return;
+    projectSearchDock = dock;
+    projectSearchNonce += 1;
+    persistProjectSearchHeightNow();
   }
   /** Pattern edits wait for a typing pause; the ignore-files toggle runs now. */
   function setProjectSearchFilters(patch: Partial<ProjectSearchFilters>): void {
@@ -811,6 +846,8 @@
     setProjectSearchRegex,
     setProjectSearchHeight,
     setProjectSearchFilters,
+    setProjectSearchDock,
+    setProjectSearchWidth,
   };
 
   function onCommandPaletteSelect(commandId: string): void {

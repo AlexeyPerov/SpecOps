@@ -1,5 +1,6 @@
 import { MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import type { AppCommandId } from "../domain/contracts";
+import { isMacOs } from "./platform";
 
 async function commandItem(params: {
   id: string;
@@ -157,14 +158,14 @@ export async function buildEditMenu(runCommand: (commandId: AppCommandId) => voi
   const findNextItem = await commandItem({
     id: "cmd.edit.findNext",
     text: "Find Next",
-    accelerator: "CmdOrCtrl+G",
+    accelerator: isMacOs() ? "Cmd+G" : "F3",
     commandId: "edit.findNext",
     runCommand,
   });
   const findPreviousItem = await commandItem({
     id: "cmd.edit.findPrevious",
     text: "Find Previous",
-    accelerator: "Shift+F3",
+    accelerator: isMacOs() ? "Cmd+Shift+G" : "Shift+F3",
     commandId: "edit.findPrevious",
     runCommand,
   });
@@ -538,7 +539,7 @@ export async function buildAppSubmenu(runCommand: (commandId: AppCommandId) => v
   const versionControlItem = await commandItem({
     id: "cmd.app.versionControl",
     text: "Version Control",
-    accelerator: "CmdOrCtrl+Shift+G",
+    accelerator: "Ctrl+Shift+G",
     commandId: "app.openVersionControl",
     runCommand,
   });

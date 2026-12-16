@@ -128,4 +128,22 @@ describe("workspace search panel", () => {
     expect(host.querySelector<HTMLInputElement>("input[aria-label='Files to include']")?.value).toBe("./src/lib");
     expect(host.querySelector("[data-ps-details-toggle]")?.classList.contains("search-control-btn-active")).toBe(true);
   });
+
+  it("moves between the bottom and the side and sizes itself for each", () => {
+    const onDockChange = vi.fn();
+    const bottom = mountComponent(ProjectSearchPanel, { workspaceRoot: "/ws", dock: "bottom" as const, heightPx: 240, onDockChange });
+    const bottomPanel = bottom.host.querySelector<HTMLElement>(".project-search-panel")!;
+    expect(bottomPanel.classList.contains("project-search-panel-side")).toBe(false);
+    expect(bottomPanel.getAttribute("style")).toContain("--panel-height: 240px");
+    bottom.host.querySelector<HTMLButtonElement>("[data-ps-dock-toggle]")!.click();
+    expect(onDockChange).toHaveBeenCalledWith("side");
+
+    const side = mountComponent(ProjectSearchPanel, { workspaceRoot: "/ws", dock: "side" as const, widthPx: 420, onDockChange });
+    const sidePanel = side.host.querySelector<HTMLElement>(".project-search-panel")!;
+    expect(sidePanel.classList.contains("project-search-panel-side")).toBe(true);
+    expect(sidePanel.getAttribute("style")).toContain("--panel-width: 420px");
+    expect(side.host.querySelector("[role='separator']")?.getAttribute("aria-orientation")).toBe("vertical");
+    side.host.querySelector<HTMLButtonElement>("[data-ps-dock-toggle]")!.click();
+    expect(onDockChange).toHaveBeenLastCalledWith("bottom");
+  });
 });

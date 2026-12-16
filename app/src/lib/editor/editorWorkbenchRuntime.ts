@@ -52,6 +52,12 @@ export type EditorWorkbenchRuntime = {
     selectionCount: number,
   ) => void;
   subscribeCursorStatus: (listener: (status: EditorCursorStatus) => void) => () => void;
+  /**
+   * A host's document text changed (typing, undo, replace, reload). Only the
+   * active host's changes reach listeners — e.g. the find panel's match count.
+   */
+  publishDocumentChange: (identity: EditorHostIdentity) => void;
+  subscribeDocumentChange: (listener: () => void) => () => void;
   focusActive: () => void;
   /** Drop all registrations (window/route teardown). */
   dispose: () => void;
@@ -188,6 +194,28 @@ export function createEditorWorkbenchRuntime(
     };
   }
 
+  const documentListeners = new Set<() => void>();
+
+  function publishDocumentChange(identity: EditorHostIdentity): void {
+    if (disposed) {
+      return;
+    }
+    const active = getActiveHost();
+    if (!active || !identitiesEqual(active.identity, identity)) {
+      return;
+    }
+    for (const listener of documentListeners) {
+      listener();
+    }
+  }
+
+  function subscribeDocumentChange(listener: () => void): () => void {
+    documentListeners.add(listener);
+    return () => {
+      documentListeners.delete(listener);
+    };
+  }
+
   function focusActive(): void {
     getActiveHost()?.focus();
   }
@@ -196,6 +224,7 @@ export function createEditorWorkbenchRuntime(
     disposed = true;
     hostsByPaneDocument.clear();
     cursorListeners.clear();
+    documentListeners.clear();
   }
 
   return {
@@ -204,6 +233,8 @@ export function createEditorWorkbenchRuntime(
     getActiveRunner,
     publishCursorStatus,
     subscribeCursorStatus,
+    publishDocumentChange,
+    subscribeDocumentChange,
     focusActive,
     dispose,
   };

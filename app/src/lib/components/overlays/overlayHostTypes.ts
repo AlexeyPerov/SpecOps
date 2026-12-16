@@ -17,6 +17,7 @@
  */
 
 import type { ProjectSearchResult } from "../../services/projectSearch";
+import type { ProjectSearchDock } from "../../services/projectSearchPrefs";
 
 /** The 10 overlay kinds tracked by `OverlayHost`. */
 export type OverlayKind =
@@ -100,6 +101,10 @@ export interface ProjectSearchPanelState {
   running: boolean;
   status: string;
   filters: ProjectSearchFilters;
+  /** Under the editor or in a column beside it (persisted). */
+  dock: ProjectSearchDock;
+  /** Width when docked at the side (persisted). */
+  widthPx: number;
 }
 
 /**
@@ -128,6 +133,8 @@ export interface OverlayHostBound {
   setProjectSearchRegex: (value: boolean) => void;
   setProjectSearchHeight: (heightPx: number) => void;
   setProjectSearchFilters: (patch: Partial<ProjectSearchFilters>) => void;
+  setProjectSearchDock: (dock: ProjectSearchDock) => void;
+  setProjectSearchWidth: (widthPx: number) => void;
   runProjectSearch: () => Promise<void>;
   replaceAllInProject: () => Promise<void>;
   openProjectSearchResult: (

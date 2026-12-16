@@ -495,6 +495,18 @@ describe("keymapCommandForEvent", () => {
     });
   });
 
+  it("binds Find Previous to Cmd+Shift+G and Version Control to Ctrl+Shift+G on macOS", () => {
+    onMac(() => {
+      expect(keymapCommandForEvent(keyboardEvent({ key: "g", metaKey: true, shiftKey: true }))).toBe(
+        "edit.findPrevious",
+      );
+      expect(keymapCommandForEvent(keyboardEvent({ key: "F3", shiftKey: true }))).toBe("edit.findPrevious");
+      expect(keymapCommandForEvent(keyboardEvent({ key: "g", ctrlKey: true, shiftKey: true }))).toBe(
+        "app.openVersionControl",
+      );
+    });
+  });
+
   it("uses only the current platform's bindings", () => {
     onMac(() => {
       // Windows bindings; on macOS these are text-editing keys.

@@ -301,6 +301,28 @@ describe("createEditorWorkbenchRuntime", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it("forwards document changes of the active host only", () => {
+    const runtime = createEditorWorkbenchRuntime({
+      getActiveContextId: () => "tabs-default",
+      getActivePaneId: () => "pane-a",
+      getActiveDocumentId: () => "doc-1",
+    });
+    dispose = () => runtime.dispose();
+    const active: EditorHostIdentity = { contextId: "tabs-default", paneId: "pane-a", documentId: "doc-1", generation: 1 };
+    const other: EditorHostIdentity = { contextId: "tabs-default", paneId: "pane-b", documentId: "doc-2", generation: 1 };
+    runtime.registerHost(makeHost(active));
+    runtime.registerHost(makeHost(other));
+    const listener = vi.fn();
+    const unsubscribe = runtime.subscribeDocumentChange(listener);
+    runtime.publishDocumentChange(other);
+    expect(listener).not.toHaveBeenCalled();
+    runtime.publishDocumentChange(active);
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    runtime.publishDocumentChange(active);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it("publishes selection count for multi-cursor", () => {
     const runtime = createEditorWorkbenchRuntime({
       getActiveContextId: () => "tabs-default",

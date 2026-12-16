@@ -46,6 +46,7 @@
     auto
     auto
     minmax(var(--editor-min-width), 1fr)
+    auto
     auto;
 }
 
@@ -81,8 +82,17 @@
   grid-column: 2;
 }
 
-.shell-main-row .project-panel {
+/* Find in Project docked beside the editor (left of the project panel). */
+.shell-main-row .project-search-side-column {
   grid-column: 4;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+}
+
+.shell-main-row .project-panel {
+  grid-column: 5;
 }
 
 .bottom-panel {

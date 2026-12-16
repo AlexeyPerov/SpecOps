@@ -10,9 +10,21 @@
   import { relativePathFromRoot } from "../services/workspaceTraversal";
   import { emptySet } from "../collections/emptyCollections";
   import type { ProjectSearchFilters } from "./overlays/overlayHostTypes";
+  import {
+    DEFAULT_PROJECT_SEARCH_WIDTH_PX,
+    MIN_PROJECT_SEARCH_WIDTH_PX,
+    normalizeProjectSearchWidthPx,
+    type ProjectSearchDock,
+  } from "../services/projectSearchPrefs";
 
   interface Props {
     workspaceRoot?: string | null;
+    /** Under the editor ("bottom") or in a column beside it ("side"). */
+    dock?: ProjectSearchDock;
+    onDockChange?: (dock: ProjectSearchDock) => void;
+    /** Width when docked at the side. */
+    widthPx?: number;
+    onWidthChange?: (widthPx: number) => void;
     heightPx?: number;
     onHeightChange?: (heightPx: number) => void;
     onHeightCommit?: () => void;
@@ -53,6 +65,10 @@
 
   let {
     workspaceRoot = null,
+    dock = "bottom",
+    onDockChange,
+    widthPx = DEFAULT_PROJECT_SEARCH_WIDTH_PX,
+    onWidthChange,
     heightPx = DEFAULT_CONSOLE_HEIGHT_PX,
     onHeightChange,
     onHeightCommit,
@@ -117,7 +133,10 @@
     isResizing = true;
     const pointerId = event.pointerId;
     const startY = event.clientY;
+    const startX = event.clientX;
     const startHeight = heightPx;
+    const startWidth = widthPx;
+    const side = dock === "side";
     const target = event.currentTarget as HTMLElement | null;
     target?.setPointerCapture(pointerId);
 
@@ -125,6 +144,11 @@
       pointerId,
       target,
       onMove: (moveEvent) => {
+        if (side) {
+          // The column sits right of the editor: dragging left widens it.
+          onWidthChange?.(normalizeProjectSearchWidthPx(startWidth + startX - moveEvent.clientX));
+          return;
+        }
         const deltaY = startY - moveEvent.clientY;
         onHeightChange?.(clampHeight(startHeight + deltaY));
       },
@@ -147,7 +171,11 @@
   });
 
   function handleResizeDoubleClick(): void {
-    onHeightChange?.(DEFAULT_CONSOLE_HEIGHT_PX);
+    if (dock === "side") {
+      onWidthChange?.(DEFAULT_PROJECT_SEARCH_WIDTH_PX);
+    } else {
+      onHeightChange?.(DEFAULT_CONSOLE_HEIGHT_PX);
+    }
     onHeightCommit?.();
   }
 
@@ -343,17 +371,18 @@
 
 <section
   class="project-search-panel"
+  class:project-search-panel-side={dock === "side"}
   class:project-search-panel-resizing={isResizing}
   aria-label="Find in Workspace"
-  style={`--panel-height: ${heightPx}px;`}
+  style={`--panel-height: ${heightPx}px; --panel-width: ${widthPx}px;`}
 >
   <div
     class="panel-resize-handle"
     role="separator"
-    aria-orientation="horizontal"
+    aria-orientation={dock === "side" ? "vertical" : "horizontal"}
     aria-label="Resize find-in-project panel"
-    aria-valuemin={MIN_CONSOLE_HEIGHT_PX}
-    aria-valuenow={heightPx}
+    aria-valuemin={dock === "side" ? MIN_PROJECT_SEARCH_WIDTH_PX : MIN_CONSOLE_HEIGHT_PX}
+    aria-valuenow={dock === "side" ? widthPx : heightPx}
     onpointerdown={handleResizeStart}
     ondblclick={handleResizeDoubleClick}
   ></div>
@@ -431,6 +460,18 @@
         >
           &hellip;
         </button>
+        {#if onDockChange}
+          <button
+            type="button"
+            class="search-control-btn"
+            title={dock === "side" ? "Move the panel under the editor" : "Move the panel beside the editor"}
+            aria-label={dock === "side" ? "Dock at the bottom" : "Dock at the side"}
+            data-ps-dock-toggle
+            onclick={() => onDockChange?.(dock === "side" ? "bottom" : "side")}
+          >
+            {dock === "side" ? "⬓" : "◨"}
+          </button>
+        {/if}
         <button
           type="button"
           class="search-control-btn"
@@ -606,6 +647,37 @@
 
   .project-search-panel-resizing {
     user-select: none;
+  }
+
+  /* Docked beside the editor: full height, own width, wrapped controls. */
+  .project-search-panel-side {
+    height: 100%;
+    width: min(var(--panel-width), 50vw);
+    border-top: none;
+    border-left: 1px solid var(--color-border-subtle);
+  }
+
+  .project-search-panel-side .panel-resize-handle {
+    top: 0;
+    bottom: 0;
+    left: -3px;
+    right: auto;
+    width: 6px;
+    height: auto;
+    cursor: col-resize;
+  }
+
+  .project-search-panel-side .ps-row {
+    flex-wrap: wrap;
+  }
+
+  .project-search-panel-side .ps-input {
+    flex: 1 1 100%;
+    order: -1;
+  }
+
+  .project-search-panel-side .ps-chevron-spacer {
+    display: none;
   }
 
   .panel-resize-handle {

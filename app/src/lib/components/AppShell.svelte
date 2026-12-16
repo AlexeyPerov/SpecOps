@@ -248,6 +248,11 @@
     onReplaceAll: () => void;
     filters: import("./overlays/overlayHostTypes").ProjectSearchFilters;
     onFiltersChange: (patch: Partial<import("./overlays/overlayHostTypes").ProjectSearchFilters>) => void;
+    /** Under the editor or in a column beside it. */
+    dock: import("../services/projectSearchPrefs").ProjectSearchDock;
+    widthPx: number;
+    onDockChange: (dock: import("../services/projectSearchPrefs").ProjectSearchDock) => void;
+    onWidthChange: (widthPx: number) => void;
     onOpenResult: (
       path: string,
       match: { line: number; column: number; length: number },
@@ -595,6 +600,41 @@
   }
 </script>
 
+{#snippet projectSearchPanel(ps: AppShellProjectSearchProps)}
+      <ProjectSearchPanel
+        workspaceRoot={ps.workspaceRoot}
+        dock={ps.dock}
+        widthPx={ps.widthPx}
+        onDockChange={ps.onDockChange}
+        onWidthChange={ps.onWidthChange}
+        heightPx={ps.heightPx}
+        onHeightCommit={ps.onHeightCommit}
+        onHeightChange={ps.onHeightChange}
+        onClose={ps.onClose}
+        query={ps.query}
+        replaceValue={ps.replaceValue}
+        caseSensitive={ps.caseSensitive}
+        wholeWord={ps.wholeWord}
+        regex={ps.regex}
+        queryError={ps.queryError}
+        results={ps.results}
+        running={ps.running}
+        status={ps.status}
+        focusNonce={ps.focusNonce}
+        focusReplace={ps.focusReplace}
+        onQueryChange={ps.onQueryChange}
+        onReplaceValueChange={ps.onReplaceValueChange}
+        onCaseSensitiveChange={ps.onCaseSensitiveChange}
+        onWholeWordChange={ps.onWholeWordChange}
+        onRegexChange={ps.onRegexChange}
+        onRunSearch={ps.onRunSearch}
+        onReplaceAll={ps.onReplaceAll}
+        onOpenResult={ps.onOpenResult}
+        filters={ps.filters}
+        onFiltersChange={ps.onFiltersChange}
+      />
+{/snippet}
+
 <main class="shell" class:shell-compact-notepad={compactNotepad}>
   {#if !compactNotepad}<TitleBar />{/if}
   <div class="shell-main-row" bind:this={shellMainRowEl}>
@@ -698,6 +738,11 @@
         </div>
       {/each}
     </section>
+    {#if projectSearch?.open && projectSearch.dock === "side" && !compactNotepad}
+      <div class="project-search-side-column">
+        {@render projectSearchPanel(projectSearch)}
+      </div>
+    {/if}
     {#if projectTree.workspaceRoot && !compactNotepad}
       <ProjectPanel
         workspaceRoot={projectTree.workspaceRoot}
@@ -736,35 +781,8 @@
 
   {#if !compactNotepad}
   <div class="bottom-panel">
-    {#if projectSearch?.open}
-      <ProjectSearchPanel
-        workspaceRoot={projectSearch.workspaceRoot}
-        heightPx={projectSearch.heightPx}
-        onHeightCommit={projectSearch.onHeightCommit}
-        onHeightChange={projectSearch.onHeightChange}
-        onClose={projectSearch.onClose}
-        query={projectSearch.query}
-        replaceValue={projectSearch.replaceValue}
-        caseSensitive={projectSearch.caseSensitive}
-        wholeWord={projectSearch.wholeWord}
-        regex={projectSearch.regex}
-        queryError={projectSearch.queryError}
-        results={projectSearch.results}
-        running={projectSearch.running}
-        status={projectSearch.status}
-        focusNonce={projectSearch.focusNonce}
-        focusReplace={projectSearch.focusReplace}
-        onQueryChange={projectSearch.onQueryChange}
-        onReplaceValueChange={projectSearch.onReplaceValueChange}
-        onCaseSensitiveChange={projectSearch.onCaseSensitiveChange}
-        onWholeWordChange={projectSearch.onWholeWordChange}
-        onRegexChange={projectSearch.onRegexChange}
-        onRunSearch={projectSearch.onRunSearch}
-        onReplaceAll={projectSearch.onReplaceAll}
-        onOpenResult={projectSearch.onOpenResult}
-        filters={projectSearch.filters}
-        onFiltersChange={projectSearch.onFiltersChange}
-      />
+    {#if projectSearch?.open && projectSearch.dock !== "side"}
+      {@render projectSearchPanel(projectSearch)}
     {/if}
     {#if consoleOpen}
       <ConsolePanel bind:heightPx={consoleHeightPx} onHeightCommit={onConsoleHeightCommit} />

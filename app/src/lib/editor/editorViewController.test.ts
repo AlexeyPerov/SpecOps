@@ -101,6 +101,16 @@ describe("createEditorViewController", () => {
     expect(view.state.doc.toString()).toBe("external-reload");
   });
 
+  it("publishes every document change, user or store, for live match counts", () => {
+    const { workbench } = mountController();
+    const changes = vi.fn();
+    workbench.subscribeDocumentChange(changes);
+    dispatchUserEdit(controller!.getView()!, { changes: { from: 0, to: 0, insert: "x" } });
+    expect(changes).toHaveBeenCalledTimes(1);
+    controller!.update(baseProps({ content: "external-reload" }));
+    expect(changes).toHaveBeenCalledTimes(2);
+  });
+
   it("restores selection and undo history across A → B → A", () => {
     mountController();
     const view = controller!.getView()!;

@@ -281,6 +281,15 @@ body {
   outline: 1px solid var(--color-search-match-current);
 }
 
+/* Find in a rendered Markdown preview (CSS Custom Highlight API). */
+::highlight(specops-preview-match) {
+  background-color: var(--color-search-match);
+}
+
+::highlight(specops-preview-match-current) {
+  background-color: var(--color-search-match-current);
+}
+
 /* Shared 1px horizontal rule for menu/list separators. Prefer surface contrast
    or spacing over this where possible; use only to disambiguate adjacent
    same-surface regions (e.g. between grouped menu items). */

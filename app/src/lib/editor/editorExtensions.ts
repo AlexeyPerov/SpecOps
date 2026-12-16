@@ -56,6 +56,7 @@ import { createPlaintextSymbolDecorations } from "./plaintextDecorations";
 import { emptySelectionClipboardExtension } from "./editorClipboard";
 import { appCommandChordGuard } from "./editorAppChords";
 import { searchScopeField } from "./searchScope";
+import { searchScrollMarkers } from "./searchScrollMarkers";
 
 /** Named groups assembled into the editor state. */
 export type EditorExtensionGroupName =
@@ -324,6 +325,8 @@ export function buildNamedExtensionGroups(
         search(),
         // Find in selection: the scope the find panel searches when limited to it.
         searchScopeField,
+        // Find matches marked on the vertical scrollbar while a query is highlighted.
+        searchScrollMarkers,
         // Highest precedence: app-bound chords go to the window keymap only.
         appCommandChordGuard(),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),

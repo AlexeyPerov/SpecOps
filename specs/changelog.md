@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-16 17:36 MSK — Find matches marked on the scrollbar
+
+- While in-file Find highlights a query, every match also shows as a small amber tick on the editor's vertical scrollbar, at its place in the document, so you can see where the matches are in a long file. The current match (the selected one) is a full-width tick in the accent color and moves as you step through matches. Ticks are drawn over the scrollbar and let clicks through, so the scrollbar works as before. With scrollbars that take no room (overlay scrollbars), the ticks get a narrow strip at the editor's right edge. With "In selection" on, only the matches inside the selection are marked.
+- Ticks follow edits at once and are rechecked against the text shortly after. Matches on the same pixel row are merged, and at most the first 10,000 matches are marked, so a very broad query stays cheap. The ticks go when Find closes or the query has no match.
+- Validation: new tests cover tick rounding and merging, ticks for every match and the current one, edits, a query left with no match, the find scope, overlay scrollbars and the match limit. All 367 frontend test files / 3,726 tests pass; Svelte/TypeScript checks report zero errors or warnings; the production frontend build passes. Checked in the app's editor running in a browser (no desktop backend) in the light and dark themes: 12 ticks for 12 matches over a 400-line file, the current tick moving with Enter, an edit adding a tick, and ticks gone when Find closed. The desktop app was not rebuilt.
+
 ## 2026-12-16 17:23 MSK — Select all matches with Alt+Enter
 
 - In in-file Find, Alt+Enter (Option+Enter on macOS) in the find or replace field selects every match as a multi-cursor selection and moves focus to the editor, so typing edits them all. Escape in the editor then keeps just the main cursor; the find panel stays open. The match the selection was on, or else the next one, becomes the main selection and is scrolled into view. With "In selection" on, only the matches inside the selection are selected. Empty regex matches (such as `^`) become cursors, and folds hiding a match are opened.

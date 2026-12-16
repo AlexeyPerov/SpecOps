@@ -1,9 +1,10 @@
 import { Text } from "@codemirror/state";
-import type { Range } from "@codemirror/state";
+import type { Extension, Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { findAllRangesInText, type MatchRange, type SearchQuery } from "./searchQuery";
 import { getSearchScope } from "./searchScope";
+import { activeSearchQuery } from "./searchScrollMarkers";
 
 export interface MatchPosition {
   from: number;
@@ -113,10 +114,14 @@ function selectionCouldAffectHighlight(update: ViewUpdate): boolean {
   return !update.startState.selection.main.empty || !update.state.selection.main.empty;
 }
 
-export function createSearchHighlightExtension(query: SearchQuery) {
+/**
+ * Highlights the query's matches in the visible text and publishes the query
+ * as {@link activeSearchQuery}, which drives the scrollbar match markers.
+ */
+export function createSearchHighlightExtension(query: SearchQuery): Extension {
   const q = query;
 
-  return ViewPlugin.fromClass(
+  const highlight = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
@@ -135,4 +140,5 @@ export function createSearchHighlightExtension(query: SearchQuery) {
     },
     { decorations: (v) => v.decorations },
   );
+  return [highlight, activeSearchQuery.of(q)];
 }

@@ -1,5 +1,6 @@
 import type { AppCommandId, CommandBindingOverrides } from "../domain/contracts";
 import {
+  bindingToMenuAccelerator,
   chordPhysicalKey,
   currentKeymapPlatform,
   expandPlatformKeymaps,
@@ -10,10 +11,29 @@ import { commandDefinitions } from "./definitions";
 
 let effectiveDefinitions = commandDefinitions;
 const keymapCache = new Map<KeymapPlatform, Record<string, AppCommandId>>();
+const bindingListeners = new Set<() => void>();
 
 export function setCommandBindingOverrides(overrides: CommandBindingOverrides): void {
   effectiveDefinitions = mergeCommandDefinitionsWithOverrides(commandDefinitions, overrides);
   keymapCache.clear();
+  for (const listener of bindingListeners) {
+    listener();
+  }
+}
+
+/** Called after every change of the effective bindings (user overrides applied or reset). */
+export function subscribeCommandBindings(listener: () => void): () => void {
+  bindingListeners.add(listener);
+  return () => {
+    bindingListeners.delete(listener);
+  };
+}
+
+/** Native menu accelerator for a command's current-platform binding, or null. */
+export function menuAcceleratorForCommand(commandId: AppCommandId): string | null {
+  const definition = effectiveDefinitions.find((entry) => entry.id === commandId);
+  const platform = currentKeymapPlatform();
+  return definition?.binding ? bindingToMenuAccelerator(definition.binding[platform], platform) : null;
 }
 
 export function resetCommandBindingOverrides(): void {

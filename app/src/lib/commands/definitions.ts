@@ -408,7 +408,8 @@ export const commandDefinitions: CommandDefinition[] = [
     category: "Edit",
     paletteIntent: "palette",
     availability: "document",
-    binding: { mac: "Cmd+Alt+D", windows: "Ctrl+Alt+D" },
+    // macOS keeps Cmd+Alt+D for showing/hiding the Dock, so the app never sees it.
+    binding: { mac: "Shift+Alt+Down", windows: "Ctrl+Alt+D" },
   },
   {
     id: "edit.joinLines",
@@ -517,7 +518,10 @@ export const commandDefinitions: CommandDefinition[] = [
     searchTerms: ["complete", "autocomplete", "words", "suggest"],
     paletteIntent: "palette",
     availability: "document",
-    binding: { mac: "Ctrl+Space", windows: "Ctrl+Space" },
+    // Option+Escape is the macOS text-completion key. Ctrl+Space switches input
+    // sources by default on macOS, so it stays only as an extra chord there.
+    binding: { mac: "Alt+Escape", windows: "Ctrl+Space" },
+    alternateBindings: { mac: ["Ctrl+Space"] },
   },
   {
     id: "edit.insertSnippet",

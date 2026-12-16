@@ -52,6 +52,44 @@ describe("app chords in the editor (macOS keys)", () => {
     }
   });
 
+  it("duplicates the line once with Shift+Option+Down", () => {
+    // Also CodeMirror's copyLineDown; the app command must own it alone.
+    const harness = mountChordHarness({ doc: "a\nb" });
+    try {
+      const press = harness.press({
+        key: "ArrowDown",
+        code: "ArrowDown",
+        keyCode: KEY_CODES.ArrowDown,
+        shiftKey: true,
+        altKey: true,
+      });
+      expect(harness.view.state.doc.toString()).toBe("a\na\nb");
+      expect(press.reachedEditorKeymaps).toBe(false);
+      expect(dispatched().mock.calls.map((call) => call[0])).toEqual(["edit.duplicateLine"]);
+    } finally {
+      harness.destroy();
+      dispatched().mockClear();
+    }
+  });
+
+  it("triggers completion once with Option+Escape and with Ctrl+Space", () => {
+    const harness = mountChordHarness({ doc: "abc" });
+    try {
+      for (const init of [
+        { key: "Escape", code: "Escape", keyCode: 27, altKey: true },
+        { key: " ", code: "Space", keyCode: KEY_CODES[" "], ctrlKey: true },
+      ]) {
+        const press = harness.press(init);
+        expect(press.reachedEditorKeymaps).toBe(false);
+        expect(dispatched().mock.calls.map((call) => call[0])).toEqual(["edit.triggerCompletion"]);
+        dispatched().mockClear();
+      }
+    } finally {
+      harness.destroy();
+      dispatched().mockClear();
+    }
+  });
+
   // Key values are what WebKit reports on macOS (measured with the ABC
   // layout): with Cmd held Shift does not change the character (Cmd+Shift+Z
   // is "z"), but Option does (Cmd+Alt+[ is "“"); with Ctrl held the

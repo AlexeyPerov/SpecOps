@@ -427,13 +427,14 @@ export type EditorCommandRunner = {
 /**
  * M2 binding decision (resolved in M2.2):
  * `Cmd/Ctrl+D` was reassigned from `edit.duplicateLine` to
- * `edit.selectNextOccurrence`. Duplicate line received `Cmd/Ctrl+Alt+D`
- * (Cmd+Shift+D was unavailable — owned by `view.toggleDiffPreview`).
+ * `edit.selectNextOccurrence`. Duplicate line received `Ctrl+Alt+D` on
+ * Windows/Linux and `Shift+Alt+Down` on macOS, where the system owns
+ * Cmd+Alt+D (Cmd+Shift+D is owned by `view.toggleDiffPreview`).
  */
 export const SELECT_NEXT_OCCURRENCE_BINDING_DECISION = {
   chord: { mac: "Cmd+D", windows: "Ctrl+D" },
   previousOwner: "edit.duplicateLine",
   owner: "edit.selectNextOccurrence",
-  duplicateLineNewDefault: { mac: "Cmd+Alt+D", windows: "Ctrl+Alt+D" },
+  duplicateLineNewDefault: { mac: "Shift+Alt+Down", windows: "Ctrl+Alt+D" },
   duplicateLineNeedsNewDefault: false,
 } as const;

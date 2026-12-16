@@ -404,6 +404,31 @@ describe("keymapCommandForEvent", () => {
     });
   });
 
+  it("uses macOS defaults the system does not take", () => {
+    onMac(() => {
+      // Cmd+Option+D shows/hides the Dock; Duplicate Line is Shift+Option+Down.
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "∂", code: "KeyD", metaKey: true, altKey: true })),
+      ).toBeNull();
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "ArrowDown", shiftKey: true, altKey: true })),
+      ).toBe("edit.duplicateLine");
+      // Ctrl+Space switches input sources; Option+Escape is the macOS completion key.
+      expect(keymapCommandForEvent(keyboardEvent({ key: "Escape", altKey: true }))).toBe(
+        "edit.triggerCompletion",
+      );
+      expect(keymapCommandForEvent(keyboardEvent({ key: " ", ctrlKey: true }))).toBe(
+        "edit.triggerCompletion",
+      );
+    });
+    onPlatform("Win32", () => {
+      expect(
+        keymapCommandForEvent(keyboardEvent({ key: "d", code: "KeyD", ctrlKey: true, altKey: true })),
+      ).toBe("edit.duplicateLine");
+      expect(keymapCommandForEvent(keyboardEvent({ key: "Escape", altKey: true }))).toBeNull();
+    });
+  });
+
   // The key values below are what WebKit reports on macOS (measured with the
   // ABC layout) and Chromium on Windows.
   it("resolves macOS Option chords by their physical key", () => {
@@ -411,7 +436,6 @@ describe("keymapCommandForEvent", () => {
       const optionChords: Array<[string, string, string]> = [
         ["π", "KeyP", "workspace.switch"],
         ["ß", "KeyS", "file.saveAs"],
-        ["∂", "KeyD", "edit.duplicateLine"],
         ["≥", "Period", "edit.toggleFold"],
         ["“", "BracketLeft", "edit.fold"],
         ["‘", "BracketRight", "edit.unfold"],

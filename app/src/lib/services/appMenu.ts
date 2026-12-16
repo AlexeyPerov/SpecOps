@@ -3,7 +3,16 @@ import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/men
 import type { AppCommandId } from "../domain/contracts";
 import { logDiagnostic } from "./logging";
 import { formatRecentPath } from "./recentFiles";
-import { buildAppSubmenu, buildEditMenu, buildFileMenu, buildViewMenu } from "./appMenuDefinitions";
+import { subscribeCommandBindings } from "../commands/commandBindingRuntime";
+import {
+  buildAppSubmenu,
+  buildEditMenu,
+  buildFileMenu,
+  buildViewMenu,
+  buildWindowMenu,
+  clearBoundMenuItems,
+  syncMenuAccelerators,
+} from "./appMenuDefinitions";
 
 let cachedHomeDir: string | null | undefined;
 let openRecentSubmenu: Submenu | null = null;
@@ -13,7 +22,25 @@ let refreshMenuChain: Promise<void> = Promise.resolve();
 let pendingRecentFilesRefresh: string[] | null = null;
 let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+let unsubscribeBindings: (() => void) | null = null;
+let acceleratorSyncChain: Promise<void> = Promise.resolve();
+
 const REFRESH_DEBOUNCE_MS = 50;
+
+/** Follow binding changes (Settings, settings sync) in the menu's shortcuts. */
+function queueMenuAcceleratorSync(): void {
+  acceleratorSyncChain = acceleratorSyncChain
+    .then(() => syncMenuAccelerators())
+    .catch(async (error: unknown) => {
+      await logDiagnostic({
+        level: "error",
+        source: "frontend",
+        timestamp: new Date().toISOString(),
+        message: "failed to update menu shortcuts",
+        metadata: { reason: error instanceof Error ? error.message : "unknown error" },
+      });
+    });
+}
 
 export async function resolveHomeDirForMenu(): Promise<string | null> {
   if (cachedHomeDir !== undefined) {
@@ -152,6 +179,8 @@ export async function initializeAppMenu(
   });
 
   menuRunCommand = runCommand;
+  unsubscribeBindings?.();
+  clearBoundMenuItems();
   openRecentSubmenu = await Submenu.new({
     text: "Open Recent",
     items: [],
@@ -160,11 +189,16 @@ export async function initializeAppMenu(
   const editMenu = await buildEditMenu(runCommand);
   const viewMenu = await buildViewMenu(runCommand);
   const appSubmenu = await buildAppSubmenu(runCommand);
+  const windowMenu = await buildWindowMenu();
 
   const appMenu = await Menu.new({
-    items: [appSubmenu, fileMenu, editMenu, viewMenu],
+    items: [appSubmenu, fileMenu, editMenu, viewMenu, ...(windowMenu ? [windowMenu] : [])],
   });
   await appMenu.setAsAppMenu();
+  if (windowMenu) {
+    await windowMenu.setAsWindowsMenuForNSApp();
+  }
+  unsubscribeBindings = subscribeCommandBindings(queueMenuAcceleratorSync);
   if (refreshDebounceTimer) {
     clearTimeout(refreshDebounceTimer);
     refreshDebounceTimer = null;
@@ -191,6 +225,10 @@ export function resetAppMenuForTests(): void {
   cachedHomeDir = undefined;
   openRecentSubmenu = null;
   menuRunCommand = null;
+  unsubscribeBindings?.();
+  unsubscribeBindings = null;
+  acceleratorSyncChain = Promise.resolve();
+  clearBoundMenuItems();
   openRecentPathByItemId.clear();
   refreshMenuChain = Promise.resolve();
   pendingRecentFilesRefresh = null;

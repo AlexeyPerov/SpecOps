@@ -147,6 +147,41 @@ export function expandPlatformKeymaps(
   return keymap;
 }
 
+const MENU_NAMED_KEYS = new Set([
+  "Up", "Down", "Left", "Right", "Tab", "Space", "Enter", "Escape", "Backspace",
+  "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+]);
+const MENU_CHARACTER_KEY = /^[A-Za-z0-9`\\[\],=\-.';/]$/;
+const MENU_FUNCTION_KEY = /^F([1-9]|1[0-9]|2[0-4])$/;
+
+/**
+ * The native menu accelerator for a binding, or null when the binding is
+ * "none" or uses a key the native menu cannot show. Binding strings already
+ * use the menu's syntax; on Windows/Linux "Cmd" means the platform primary
+ * (Ctrl), as in `bindingToKeymapToken`.
+ */
+export function bindingToMenuAccelerator(binding: string, platform: KeymapPlatform): string | null {
+  if (!binding || binding === "none") {
+    return null;
+  }
+  const parts = binding.split("+");
+  const key = parts.pop() ?? "";
+  if (!MENU_NAMED_KEYS.has(key) && !MENU_CHARACTER_KEY.test(key) && !MENU_FUNCTION_KEY.test(key)) {
+    return null;
+  }
+  const modifiers: string[] = [];
+  for (const modifier of parts) {
+    const name = modifier === "Cmd" && platform === "windows" ? "Ctrl" : modifier;
+    if (!["Cmd", "Ctrl", "Alt", "Shift"].includes(name)) {
+      return null;
+    }
+    if (!modifiers.includes(name)) {
+      modifiers.push(name);
+    }
+  }
+  return [...modifiers, key].join("+");
+}
+
 export function getEffectiveBinding(
   definition: CommandDefinition,
   overrides: CommandBindingOverrides,

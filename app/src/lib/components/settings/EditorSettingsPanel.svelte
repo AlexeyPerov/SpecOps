@@ -6,8 +6,24 @@
     normalizeMaxOpenWithoutConfirmFromKb,
   } from "./settingsPanelActions";
   import MarkdownSnippetsSettingsPanel from "./MarkdownSnippetsSettingsPanel.svelte";
+  import { commandDefinitions } from "../../commands/definitions";
+  import {
+    currentKeymapPlatform,
+    formatBindingForDisplay,
+    getEffectiveBinding,
+  } from "../../commands/commandBindings";
 
   const snapshot = $derived($appState);
+  // The shortcut as bound on this platform (defaults plus the user's override).
+  const completionShortcut = $derived.by(() => {
+    const definition = commandDefinitions.find((entry) => entry.id === "edit.triggerCompletion");
+    const binding = definition
+      ? getEffectiveBinding(definition, snapshot.settings.commandBindingOverrides)?.[
+          currentKeymapPlatform()
+        ]
+      : undefined;
+    return binding && binding !== "none" ? formatBindingForDisplay(binding) : null;
+  });
 
   function updateExternalFilesSetting(
     key: keyof ExternalFilesSettings,
@@ -194,7 +210,7 @@
   </label>
   <p class="settings-section-note">
     When on, completion suggestions appear automatically while typing from words already in the active
-    document. Manual completion (Ctrl+Space) works either way. Suggestions never read other files or
+    document. Manual completion{completionShortcut ? ` (${completionShortcut})` : ""} works either way. Suggestions never read other files or
     network sources.
   </p>
 </section>

@@ -209,11 +209,9 @@ describe("SELECT_NEXT_OCCURRENCE_BINDING_DECISION (M2)", () => {
       expect(keymapCommandForEvent(keyboardEvent({ key: "d", metaKey: true }))).toBe(
         "edit.selectNextOccurrence",
       );
-      // Duplicate line moved to Cmd+Alt+D (WebKit reports it as "∂").
+      // Duplicate line is Shift+Option+Down on macOS (the system owns Cmd+Option+D).
       expect(
-        keymapCommandForEvent(
-          keyboardEvent({ key: "∂", code: "KeyD", metaKey: true, altKey: true }),
-        ),
+        keymapCommandForEvent(keyboardEvent({ key: "ArrowDown", shiftKey: true, altKey: true })),
       ).toBe("edit.duplicateLine");
     } finally {
       restore();

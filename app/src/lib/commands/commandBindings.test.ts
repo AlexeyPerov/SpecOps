@@ -4,6 +4,7 @@ import { mockNavigatorPlatform } from "../test/helpers";
 import {
   expandPlatformKeymaps,
   bindingToKeymapToken,
+  bindingToMenuAccelerator,
   findKeymapConflict,
   formatBindingForDisplay,
   getEffectiveBinding,
@@ -100,6 +101,23 @@ describe("commandBindings", () => {
     expect(taken.find((row) => row.id === "tab.previous")?.alternates).toEqual([
       "Ctrl+Shift+Tab",
     ]);
+  });
+
+  it("turns bindings into native menu accelerators", () => {
+    expect(bindingToMenuAccelerator("Cmd+Shift+]", "mac")).toBe("Cmd+Shift+]");
+    expect(bindingToMenuAccelerator("Shift+Alt+Down", "mac")).toBe("Shift+Alt+Down");
+    expect(bindingToMenuAccelerator("Alt+Escape", "mac")).toBe("Alt+Escape");
+    expect(bindingToMenuAccelerator("Ctrl+Space", "mac")).toBe("Ctrl+Space");
+    expect(bindingToMenuAccelerator("Cmd+F2", "mac")).toBe("Cmd+F2");
+    expect(bindingToMenuAccelerator("Cmd+K", "windows")).toBe("Ctrl+K");
+    expect(bindingToMenuAccelerator("Ctrl+Shift+Tab", "windows")).toBe("Ctrl+Shift+Tab");
+    expect(bindingToMenuAccelerator("none", "mac")).toBeNull();
+    expect(bindingToMenuAccelerator("", "mac")).toBeNull();
+    // Keys the native menu cannot parse are left off the menu.
+    expect(bindingToMenuAccelerator("Cmd+ф", "mac")).toBeNull();
+    expect(bindingToMenuAccelerator("Cmd++", "mac")).toBeNull();
+    expect(bindingToMenuAccelerator("Cmd+Unidentified", "mac")).toBeNull();
+    expect(bindingToMenuAccelerator("Hyper+K", "mac")).toBeNull();
   });
 
   it("detects keymap conflicts", () => {
